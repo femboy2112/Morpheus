@@ -1,0 +1,54 @@
+{
+  "machine": "x86_64",
+  "platform": "Linux",
+  "rows": [
+    {
+      "command": "analyze",
+      "rate": 24000,
+      "seconds": 4.0,
+      "first_ms": 34.31,
+      "repeats_ms": [
+        29.66,
+        31.35,
+        27.31
+      ],
+      "median_repeat_ms": 29.66
+    },
+    {
+      "command": "render",
+      "rate": 24000,
+      "seconds": 4.0,
+      "first_ms": 17.92,
+      "repeats_ms": [
+        17.51,
+        18.47,
+        19.62
+      ],
+      "median_repeat_ms": 18.47
+    },
+    {
+      "command": "analyze",
+      "rate": 96000,
+      "seconds": 30.0,
+      "first_ms": 847.3,
+      "repeats_ms": [
+        904.08,
+        975.98,
+        737.56
+      ],
+      "median_repeat_ms": 904.08
+    },
+    {
+      "command": "render",
+      "rate": 96000,
+      "seconds": 30.0,
+      "first_ms": 665.06,
+      "repeats_ms": [
+        463.08,
+        571.45,
+        440.28
+      ],
+      "median_repeat_ms": 463.08
+    }
+  ]
+}
