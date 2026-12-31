@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "brushes": [
+    {"t0": 0.8, "t1": 3.2, "low_hz": 1800, "high_hz": 7600, "gain_db": -36}
+  ]
+}
