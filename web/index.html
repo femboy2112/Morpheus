@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#131417">
+  <title>Morpheus · Spectral editor</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+      <h1>Morpheus</h1><span class="subtitle">Spectral editor</span>
+    </div>
+    <div class="group">
+      <input type="file" accept=".wav,audio/wav" id="audioFile" hidden>
+      <button id="open" title="Open or drop a mono or stereo 16-bit PCM WAV, up to 30 seconds"><span class="transfer up" aria-hidden="true"></span>Open WAV</button>
+      <button id="export" class="primary" disabled><span class="transfer" aria-hidden="true"></span>Export WAV</button>
+    </div>
+  </header>
+
+  <main>
+    <div class="filebar">
+      <div class="clip">
+        <h2 id="name">Loading fixture…</h2>
+        <span class="mono" id="meta"></span>
+      </div>
+      <div class="group edits">
+        <button id="undo" title="Undo (Ctrl or Cmd + Z)" disabled><span aria-hidden="true">↶</span> Undo</button>
+        <button id="redo" title="Redo (Ctrl or Cmd + Shift + Z)" disabled><span aria-hidden="true">↷</span> Redo</button>
+        <button id="clear" title="Remove all regions" disabled>Clear</button>
+      </div>
+    </div>
+
+    <section class="instrument" aria-label="Spectral editor">
+      <div class="tools">
+        <div class="tool"><span class="selection" aria-hidden="true"></span>Drag to paint a region</div>
+        <button id="vary" aria-expanded="false" aria-controls="choices" disabled>Six variations</button>
+        <div class="brush">
+          <label for="gain">Brush gain</label>
+          <input type="range" id="gain" min="-60" max="12" step="1" value="-24">
+          <output for="gain" id="gainValue">−24 dB</output>
+        </div>
+      </div>
+      <div id="choices" hidden>
+        <div class="group options" role="group" aria-label="Switch between related edits">
+          <button id="parent" aria-pressed="true">Parent</button>
+          <button id="take1">1</button><button id="take2">2</button><button id="take3">3</button>
+          <button id="take4">4</button><button id="take5">5</button><button id="take6">6</button>
+        </div>
+        <span id="seed" class="mono"></span>
+        <div class="group">
+          <button id="branch" title="Use this version as the starting point for six new choices">Branch again</button>
+          <button id="done">Keep &amp; close</button>
+        </div>
+      </div>
+      <div class="display">
+        <div class="plot">
+          <div id="freq" aria-hidden="true"></div>
+          <canvas id="spectrum" width="960" height="384" aria-label="Time-frequency spectrogram. Drag to paint, or enter precise values in the Regions panel."></canvas>
+          <div id="overlay" aria-hidden="true"></div>
+          <div id="cursor" hidden></div>
+          <div id="head"></div>
+          <div id="times" aria-hidden="true"></div>
+          <input type="range" id="seek" aria-label="Playback position" min="0" max="1" step="any" value="0" disabled>
+        </div>
+      </div>
+      <div class="transport">
+        <div class="group playback">
+          <button class="square" id="play" aria-label="Play" title="Play or pause (Space)" disabled><span aria-hidden="true"></span></button>
+          <button class="square" id="stop" aria-label="Stop" title="Stop and rewind" disabled><span aria-hidden="true"></span></button>
+          <output class="mono" id="clock">0.000 s</output>
+          <button id="loop" aria-pressed="false" title="Loop playback">Loop</button>
+        </div>
+        <div class="switch" role="group" aria-label="Compare audio and spectrum">
+          <button id="source" aria-pressed="false" title="Original (A)" disabled>A · Original</button>
+          <button id="edited" aria-pressed="true" title="Edited (B)" disabled>B · Edited</button>
+        </div>
+        <div class="mono legend" title="Peak spectral magnitude across channels">−96 <i></i> 0 dBFS</div>
+      </div>
+    </section>
+
+    <div class="readout">
+      <span role="status" id="status">Analyzing audio…</span>
+      <span id="peak" class="mono"></span>
+    </div>
+
+    <section class="regions" aria-label="Region settings and recipes">
+      <div class="regionbar">
+        <h2>Regions <span id="count" class="mono">0</span></h2>
+        <div class="group">
+          <input type="file" accept=".json,application/json" id="recipeFile" hidden>
+          <button id="load" disabled>Load recipe</button>
+          <button id="save" disabled>Save recipe</button>
+        </div>
+      </div>
+      <form id="inspector">
+        <label>Region<select id="region" disabled><option>New region</option></select></label>
+        <label>Start (s)<input type="number" id="start" required min="0" step="any"></label>
+        <label>End (s)<input type="number" id="end" required min="0" step="any"></label>
+        <label>Low (Hz)<input type="number" id="low" required min="0" step="any"></label>
+        <label>High (Hz)<input type="number" id="high" required min="0" step="any"></label>
+        <label>Gain (dB)<input type="number" id="db" min="-60" max="12" required step="any"></label>
+        <div class="group">
+          <button type="submit" id="apply" disabled>Add</button>
+          <button type="button" id="remove" disabled>Delete</button>
+        </div>
+      </form>
+    </section>
+    <footer>
+      <span>Open or drop a 16-bit PCM WAV · Mono or stereo · Up to 30 s</span>
+      <span>Recipes store regions only. Keep the source WAV.</span>
+    </footer>
+    <audio id="player" preload="auto"></audio>
+  </main>
+</body>
+</html>
