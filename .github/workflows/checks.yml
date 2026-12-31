@@ -1,0 +1,23 @@
+name: Morpheus checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install Rust components
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - name: Verify engine, CLI and local service
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: sh scripts/check.sh
+      - name: Check editor script syntax
+        run: node --check web/app.js
