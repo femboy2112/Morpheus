@@ -5,6 +5,9 @@ const canvas = $('spectrum');
 const player = $('player');
 const MAX_REGIONS = 128;
 const MAX_PROJECT = 8 * 1024 * 1024;
+const MAX_AUDIO = 12 * 1024 * 1024;
+const PREVIEW_MIME = 'application/vnd.morpheus.preview-v1';
+const MAX_PREVIEW_HEADER = 2 * MAX_PROJECT + 64 * 1024;
 let clip, original, edited, busy = false, comparing = false, dirty = false;
 let project, projectText, pending, fixture;
 let activeOperation;
@@ -116,26 +119,72 @@ function bytes(base64) {
   return result;
 }
 
+function parsePreviewPacket(buffer) {
+  if (buffer.byteLength < 4) throw Error('Incomplete preview header.');
+  const length = new DataView(buffer).getUint32(0, true);
+  let offset = 4 + length;
+  if (!length || length > MAX_PREVIEW_HEADER || offset > buffer.byteLength) {
+    throw Error('Invalid preview header length.');
+  }
+  const packet = new Uint8Array(buffer);
+  const header = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+  const data = JSON.parse(header.decode(packet.subarray(4, offset)));
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error('Invalid preview header.');
+  for (const section of [data.preview, data.original]) {
+    if (section == null) continue;
+    if (typeof section !== 'object' || Array.isArray(section)) throw Error('Invalid preview section.');
+    const audioSize = section.audio_bytes;
+    const pixelSize = section.pixel_bytes;
+    if (!Number.isSafeInteger(audioSize) || audioSize < 46 || audioSize > MAX_AUDIO ||
+        pixelSize !== canvas.width * canvas.height || 'audio' in section || 'pixels' in section) {
+      throw Error('Invalid preview payload size.');
+    }
+    const end = offset + audioSize + pixelSize;
+    if (end > packet.length) throw Error('Incomplete preview payload.');
+    section.audio = packet.subarray(offset, offset + audioSize);
+    section.pixels = packet.slice(offset + audioSize, end);
+    offset = end;
+  }
+  if (offset !== packet.length) throw Error('Unexpected bytes after the preview.');
+  return data;
+}
+
 async function request(path, fields, job) {
   requireActive(job);
-  if (fields.audio?.size > 12 * 1024 * 1024) throw Error('Choose a WAV up to 12 MiB.');
+  if (fields.audio?.size > MAX_AUDIO) throw Error('Choose a WAV up to 12 MiB.');
   const body = new FormData();
   for (const [key, value] of Object.entries(fields)) {
     // Blob parts preserve the project's exact serialized JSON through FormData,
     // including newline style and the spelling of floating-point values.
     body.append(key, key === 'project' || key === 'command' ? new Blob([value]) : value);
   }
-  const response = await fetch('/project/' + path, { method: 'POST', body, signal: job.abort?.signal });
-  const data = await response.json();
+  const response = await fetch('/project/' + path, {
+    method: 'POST', body, signal: job.abort?.signal, headers: { Accept: PREVIEW_MIME }
+  });
+  let data;
+  if (response.ok && response.headers.get('Content-Type') === PREVIEW_MIME) {
+    const expected = Number(response.headers.get('Content-Length'));
+    const limit = 4 + MAX_PREVIEW_HEADER + 2 * (MAX_AUDIO + canvas.width * canvas.height);
+    if (!Number.isSafeInteger(expected) || expected < 4 || expected > limit) {
+      throw Error('Invalid preview response length.');
+    }
+    const received = await response.arrayBuffer();
+    requireActive(job);
+    if (received.byteLength !== expected) throw Error('Incomplete preview response.');
+    data = parsePreviewPacket(received);
+  } else {
+    data = await response.json();
+  }
   requireActive(job);
   if (!response.ok || data.error) throw Error(data.error || 'Could not complete this project operation.');
   return data;
 }
 
 function readPreview(data) {
-  const pixels = bytes(data.pixels);
+  const pixels = data.pixels instanceof Uint8Array ? data.pixels : bytes(data.pixels);
   if (pixels.length !== canvas.width * canvas.height) throw Error('Unexpected spectrum size.');
-  const audio = new Blob([bytes(data.audio)], { type: 'audio/wav' });
+  const wav = data.audio instanceof Uint8Array ? data.audio : bytes(data.audio);
+  const audio = new Blob([wav], { type: 'audio/wav' });
   return {
     url: URL.createObjectURL(audio), pixels,
     peak: data.peak, clipped: data.clipped_samples,

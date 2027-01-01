@@ -12,6 +12,7 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 BIN = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "target/release/morpheus").resolve()
 LAPTOP = {"width": 1366, "height": 768}
+PREVIEW_MIME = "application/vnd.morpheus.preview-v1"
 
 
 def ready(page):
@@ -41,12 +42,17 @@ def delayed_preview(page):
             window.fetch = fetchOriginal;
             window.firstPreviewSignal = options.signal;
             const response = await fetchOriginal(url, { ...options, signal: undefined });
-            const result = await response.json();
+            const result = await response.arrayBuffer();
             await new Promise(resolve => { window.finishLatePreview = resolve; });
-            return { ok: response.ok, json: async () => {
+            const read = async () => {
                 window.latePreviewRead = true;
                 return result;
-            } };
+            };
+            return {
+                ok: response.ok, headers: response.headers,
+                arrayBuffer: read,
+                json: async () => JSON.parse(new TextDecoder().decode(await read()))
+            };
         };
     }""")
     snapshot = """() => [
@@ -72,11 +78,38 @@ def delayed_preview(page):
     assert not page.locator("#status.warning").count()
 
 
+def preview_transport(page):
+    route_pattern = "**/project/apply"
+    for payload, diagnostic in (
+        (b"\xff" * 4, "Invalid preview header length"),
+        (b"\x02\x00\x00\x00{}trailing", "Unexpected bytes after the preview"),
+    ):
+        page.route(route_pattern, lambda route: route.fulfill(
+            status=200, content_type=PREVIEW_MIME, body=payload))
+        before = page.locator("#revisions").input_value()
+        page.locator("#clear").click()
+        page.locator("#status.warning").wait_for()
+        assert diagnostic in page.locator("#status").inner_text()
+        assert page.locator("#revisions").input_value() == before
+        assert page.locator("#count").inner_text() == "3"
+        page.unroute(route_pattern)
+
+    page.route(route_pattern, lambda route: route.continue_(
+        headers={**route.request.headers, "accept": "application/json"}))
+    with page.expect_response(lambda response: response.url.endswith("/project/apply")) as legacy:
+        press(page, "clear")
+    assert legacy.value.headers["content-type"] == "application/json"
+    assert page.locator("#count").inner_text() == "0"
+    page.unroute(route_pattern)
+
+
 def run(page, url, tmp):
     errors = []
     page.on("pageerror", lambda err: errors.append(str(err)))
     page.set_default_timeout(10000)
-    page.goto(url)
+    with page.expect_response(lambda response: response.url.endswith("/project/init")) as opened:
+        page.goto(url)
+    assert opened.value.headers["content-type"] == PREVIEW_MIME
 
     def click(selector):
         press(page, selector)
@@ -135,7 +168,7 @@ def run(page, url, tmp):
     subprocess.run([BIN, "render", probe, edit, replay], check=True)
     assert wav.read_bytes() == replay.read_bytes(), "UI/CLI mismatch"
     delayed_preview(page)
-    click("clear")
+    preview_transport(page)
     count(0)
     page.locator("#recipeFile").set_input_files(edit)
     ready(page)
