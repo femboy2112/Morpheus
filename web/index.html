@@ -7,6 +7,7 @@
   <title>Morpheus · Spectral editor</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
+  <script defer src="recovery.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
@@ -34,6 +35,61 @@
         <button id="clear" title="Remove all regions" disabled>Clear</button>
       </div>
     </div>
+
+    <section class="project" aria-label="Project and history">
+      <div class="projectbar">
+        <div class="group project-files">
+          <input type="file" accept=".json,application/json" id="projectFile" hidden>
+          <input type="file" accept=".wav,audio/wav" id="relinkFile" hidden>
+          <button id="openProject">Open project</button>
+          <button id="saveProject" disabled>Save project</button>
+          <button id="relink" disabled>Relink WAV</button>
+        </div>
+        <span id="linkState" class="mono" role="status">Loading source…</span>
+      </div>
+      <div id="pending" class="project-panel" hidden>
+        <span id="pendingSource"></span>
+        <div class="group">
+          <button id="linkPending">Choose source WAV</button>
+          <button id="cancelPending">Cancel open</button>
+        </div>
+      </div>
+      <div class="project-details">
+        <details id="history">
+          <summary>Branch history <span id="historyCount" class="mono"></span></summary>
+          <div class="project-panel history-panel">
+            <label>Variation family<select id="families" disabled></select></label>
+            <label>Revision<select id="revisions" disabled></select></label>
+            <div class="group">
+              <button id="checkout" disabled>Open revision</button>
+              <button id="fork" disabled>Fork revision</button>
+            </div>
+            <form id="annotation">
+              <label>Revision label<input id="revisionLabel" type="text" maxlength="256" required></label>
+              <button id="rename" type="submit" disabled>Save label</button>
+            </form>
+            <label>Artist decision<select id="decision" disabled>
+              <option value="unreviewed">Unreviewed</option>
+              <option value="accepted">Accepted</option>
+              <option value="rejected">Rejected</option>
+            </select></label>
+          </div>
+        </details>
+        <details id="recovery">
+          <summary>Local recovery</summary>
+          <div class="project-panel">
+            <p id="recoveryStatus" role="status">Checking browser recovery storage…</p>
+            <div class="group">
+              <button id="saveRecovery" disabled>Save recovery point</button>
+              <button id="recoverCurrent" disabled>Open latest</button>
+              <button id="recoverPrevious" disabled>Open previous</button>
+              <button id="refreshRecovery">Refresh recovery list</button>
+              <button id="clearRecovery" disabled>Clear recovery points</button>
+            </div>
+          </div>
+        </details>
+      </div>
+    </section>
 
     <section class="instrument" aria-label="Spectral editor">
       <div class="tools">
@@ -112,7 +168,7 @@
     </section>
     <footer>
       <span>Open or drop a 16-bit PCM WAV · Mono or stereo · Up to 30 s</span>
-      <span>Recipes store regions only. Keep the source WAV.</span>
+      <span>Projects keep every take. Recipes carry regions between WAVs.</span>
     </footer>
     <audio id="player" preload="auto"></audio>
   </main>

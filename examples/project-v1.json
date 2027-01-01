@@ -1,0 +1,84 @@
+{
+  "version": 1,
+  "render_operator": "spectral-mask-v1",
+  "source": {
+    "sha256": "93950199152af5adea75370f4d15e4c563de3a41e2f5a513276dc3af136a225c",
+    "sample_rate": 8000,
+    "channels": 1,
+    "frames": 4,
+    "display_name": "conformance.wav"
+  },
+  "head": 3,
+  "generation": 2,
+  "revisions": [
+    {
+      "id": 1,
+      "parent": null,
+      "kind": "import",
+      "recipe": {
+        "version": 1,
+        "brushes": []
+      },
+      "sha256": "c553f5e9d067608391150fa7c13e876b055d0b4d3165af76defa7491d182d0e9"
+    },
+    {
+      "id": 2,
+      "parent": 1,
+      "kind": "edit",
+      "recipe": {
+        "version": 1,
+        "brushes": [
+          {
+            "t0": 0.0,
+            "t1": 0.0005,
+            "low_hz": 0.0,
+            "high_hz": 4000.0,
+            "gain_db": -18.0
+          }
+        ]
+      },
+      "sha256": "48e857e207344d12c55851c9387d508363b32c4ad8527178d9601f799790baff"
+    },
+    {
+      "id": 3,
+      "parent": 2,
+      "kind": "fork",
+      "recipe": {
+        "version": 1,
+        "brushes": [
+          {
+            "t0": 0.0,
+            "t1": 0.0005,
+            "low_hz": 0.0,
+            "high_hz": 4000.0,
+            "gain_db": -18.0
+          }
+        ]
+      },
+      "sha256": "2d98c4202072998f06a14267148e4296a7af2559bff519feb1d3612b64e8cfd0"
+    }
+  ],
+  "groups": [],
+  "undo": [
+    1,
+    2
+  ],
+  "redo": [],
+  "annotations": [
+    {
+      "revision": 1,
+      "label": "Import",
+      "decision": "unreviewed"
+    },
+    {
+      "revision": 2,
+      "label": "Edit",
+      "decision": "unreviewed"
+    },
+    {
+      "revision": 3,
+      "label": "Fork",
+      "decision": "unreviewed"
+    }
+  ]
+}

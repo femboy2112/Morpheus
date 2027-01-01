@@ -1,5 +1,7 @@
 //! Morpheus v1. A recipe is replayed against the original PCM, never an image.
 pub mod dsp;
+mod json;
+pub mod project;
 pub mod variation;
 pub mod wav;
 
@@ -17,10 +19,11 @@ pub fn digest(input: &[u8]) -> String {
     format!("{:x}", Sha256::digest(input))
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Recipe {
     pub version: u32,
+    #[serde(deserialize_with = "json::named_vec")]
     pub brushes: Vec<SpectralBrush>,
 }
 
@@ -29,28 +32,21 @@ impl Recipe {
         if bytes.len() > MAX_RECIPE_BYTES {
             return Err("Recipe exceeds 64 KiB".into());
         }
-        let recipe: Self =
-            serde_json::from_slice(bytes).map_err(|e| format!("Invalid recipe: {e}"))?;
-        // Serde structs can also deserialize positional sequences. The on-disk
-        // format deliberately requires named keys, including on every brush.
-        let object: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
-        if !object
-            .get("brushes")
-            .and_then(|b| b.as_array())
-            .is_some_and(|a| a.iter().all(|b| b.is_object()))
-        {
-            return Err("Use a recipe object with named fields for each brush".into());
-        }
+        let recipe: Self = json::read_named(bytes).map_err(|e| format!("Invalid recipe: {e}"))?;
         recipe.validate(source)?;
         Ok(recipe)
     }
     pub fn validate(&self, source: &Clip) -> Result<(), String> {
+        let frames = source.planes.first().ok_or("Empty clip")?.len();
+        self.validate_geometry(source.rate, frames)
+    }
+
+    fn validate_geometry(&self, sample_rate: u32, frames: usize) -> Result<(), String> {
         if self.version != 1 || self.brushes.len() > MAX_BRUSHES {
             return Err("Expected recipe version 1 with at most 128 brushes".into());
         }
-        let frames = source.planes.first().ok_or("Empty clip")?.len();
         for (i, b) in self.brushes.iter().enumerate() {
-            dsp::validate(b, source.rate, frames).map_err(|e| format!("Brush {}: {e}", i + 1))?;
+            dsp::validate(b, sample_rate, frames).map_err(|e| format!("Brush {}: {e}", i + 1))?;
         }
         Ok(())
     }
@@ -78,6 +74,15 @@ pub struct Render {
 pub fn render(source_bytes: &[u8], recipe_bytes: &[u8]) -> Result<Render, String> {
     let source = wav::decode(source_bytes)?;
     let recipe = Recipe::read(recipe_bytes, &source)?;
+    render_recipe(&source, &recipe, digest(source_bytes), digest(recipe_bytes))
+}
+
+fn render_recipe(
+    source: &Clip,
+    recipe: &Recipe,
+    source_sha256: String,
+    recipe_sha256: String,
+) -> Result<Render, String> {
     let rendered = Clip {
         rate: source.rate,
         planes: dsp::apply(&source.planes, source.rate, &recipe.brushes)?,
@@ -90,8 +95,8 @@ pub fn render(source_bytes: &[u8], recipe_bytes: &[u8]) -> Result<Render, String
         frames: source.planes[0].len(),
         peak: f64::from(output.peak),
         clipped_samples: output.clipped_samples,
-        source_sha256: digest(source_bytes),
-        recipe_sha256: digest(recipe_bytes),
+        source_sha256,
+        recipe_sha256,
         output_sha256: digest(&output.bytes),
     };
     Ok(Render {

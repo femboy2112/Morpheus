@@ -4,7 +4,7 @@
 
 A musician should be able to hear a gesture in a recording, isolate it, place it in a pattern, change the pattern and trace the result back to the recording. Each view must say which information it owns. Undo should work even when reversing a signal operation would be impossible.
 
-The current implementation covers one source, a list of spectral gain regions and a six-way variation operator. The project graph, tracker, blank-canvas instrument, device engine and integrations below are design targets. [Roadmap](ROADMAP.md) describes the order and evidence required.
+The current implementation connects one original WAV, spectral gain regions, preview audio, spectra and a persistent revision tree. The tracker, blank-canvas instrument and device engine remain design targets. [Roadmap](ROADMAP.md) describes the order and evidence required.
 
 ## Running system
 
@@ -19,7 +19,7 @@ Browser                             Headless caller
                       v
                  src/main.rs        command parsing, bounded reads, new outputs
                       |
-                 src/lib.rs         recipe checks, reports and source identity
+        src/project.rs ← src/lib.rs   project reducer, recipe and source checks
                    /  |  \
            wav.rs  dsp.rs  variation.rs
               |       |        |
@@ -28,9 +28,9 @@ Browser                             Headless caller
              gain mask / spectrum
 ```
 
-The UI owns tentative rectangles, selection, transport, A/B state and undo stacks. Rust owns all gain math, variation selection, rendering and signal analysis. Python routes local requests and never receives a shell command from the page. Both CLI and editor analyze the exported PCM when displaying an edit. The browser plays the resulting WAV through its audio element. A device may resample it.
+The UI owns tentative rectangles, selection, transport and A/B state. Rust owns persisted navigation, revision and family validation, variation selection, gain math, rendering and signal analysis. Python routes local requests and never receives a shell command from the page. Both CLI and editor analyze the exported PCM when displaying an edit. The browser plays the resulting WAV through its audio element. A device may resample it.
 
-Each edit starts with the same source file. Every rectangle contributes once to a combined gain mask. Repeated quantization would accumulate errors and make undo dependent on how often the musician previewed a sound. The editor keeps only the original and current preview blobs plus bounded recipe history. Failed edits preserve the last usable version. Preview stops during a render. The renderer processes the full input, including the unedited sections.
+Each edit starts with the same source file. Every rectangle contributes once to a combined gain mask. Repeated quantization would accumulate errors and make undo dependent on how often the musician previewed a sound. The editor keeps the original and preview blobs in memory. Its project document contains bounded immutable recipe snapshots and navigation state. Failed edits preserve the last usable version. Preview stops during a render. The renderer processes the full input, including the unedited sections.
 
 ### Signal path and its limits
 
@@ -47,13 +47,13 @@ The image pools maxima across bins, overlapping time cells and channels. Stereo 
 
 The parent is rendered to float, analyzed and sampled at pixels within 40 display levels (about 15 dB) of its strongest pixel. Six seeded choices add six different rectangle shapes, one per child. Each new cut is between −9 and −37 dB. An empty display or full recipe returns an explicit error. Similar or identical results are possible on other material. These are proposals for the musician to compare. They carry no preference score.
 
-The CLI emits a parent plus complete children and hashes. The browser keeps the current sibling set, swapping a sibling in one undo step. Branching again forgets the previous alternatives in that view. A saved recipe preserves the selected path's final operations only. Full history is the next milestone.
+The legacy CLI can emit a parent plus complete children and hashes. The project reducer appends every generation as a sibling family with its input revision, exact recipes, operator and seed. Checkout moves the working head. Authored labels and decisions are stored outside immutable revisions. A portable recipe preserves the selected revision’s regions. [Project schema and reducer](PROJECT.md)
 
 ### Local service boundary
 
-Only the three named assets, fixture and render/suggestion routes are served. The server binds to 127.0.0.1, checks Host and POST Origin, limits multipart size and processing time, and invokes the configured executable with an argument vector. It ignores source filenames and uses a private temporary directory for each request. Temporary WAVs can touch disk. Normal exit cleans these directories. A crash can leave files behind. The service is designed for a single trusted local user. It provides no authentication for network deployment. Keep it on loopback. Do not tunnel it to a remote worker. A future worker needs a separate protocol.
+The server serves named assets, a diagnostic WAV, legacy render and suggestion routes, and four project routes. The server binds to 127.0.0.1, checks Host and POST Origin, limits multipart size and processing time, and invokes the configured executable with an argument vector. It ignores source filenames and uses a private temporary directory for each request. Temporary WAVs can touch disk. Normal exit cleans these directories. A crash can leave files behind. The service is designed for a single trusted local user. It provides no authentication for network deployment. Keep it on loopback. Do not tunnel it to a remote worker. A future worker needs a separate protocol.
 
-## Target project model
+## Representation ownership
 
 Adopt these boundaries as the implementation grows. Keep the current package until independent consumers justify splitting crates.
 

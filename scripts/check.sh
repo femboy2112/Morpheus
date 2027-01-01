@@ -8,6 +8,7 @@ cargo test --locked
 cargo build --release --locked
 binary="${CARGO_TARGET_DIR:-target}/release/morpheus"
 python3 tests/acceptance.py "$binary"
+python3 tests/project.py "$binary"
 python3 tests/studio.py "$binary"
 if [ "${MORPHEUS_BROWSER:-0}" = 1 ]; then
     python3 tests/browser.py "$binary"

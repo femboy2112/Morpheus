@@ -28,7 +28,7 @@ h2 { font-size: 16px; letter-spacing: -.25px; }
 .mark i:nth-child(3), .mark i:nth-child(5) { height: 100%; }
 .subtitle { margin-left: 9px; padding-left: 17px; border-left: 1px solid var(--line); font-size: 13px; color: var(--silver); }
 button, input, select { font: inherit; color: inherit; margin: 0; min-width: 0; }
-button, select, input[type=number] { border: 1px solid #414249; border-radius: 6px; background: #28292f; }
+button, select, input[type=number], input[type=text] { border: 1px solid #414249; border-radius: 6px; background: #28292f; }
 button {
   cursor: pointer;
   display: inline-flex;
@@ -52,12 +52,34 @@ button:disabled { opacity: .46; cursor: default; }
 .up::after { top: 1px; transform: translateX(-50%) rotate(225deg); }
 button.primary, #play { background: var(--accent); color: #25160f; border: none; }
 button.primary:hover:enabled, #play:hover:enabled { background: #ffb58d; }
-.filebar { padding: 17px 0; }
+.filebar { padding: 14px 0 10px; }
 .clip { min-width: 0; gap: 16px; }
 #name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mono { font: 12px/1.35 var(--mono); color: var(--silver); letter-spacing: 0; }
 .edits button, .regionbar button { background: transparent; border-color: var(--line); min-height: 32px; }
 .edits button span { font-size: 20px; font-weight: 400; }
+.project { margin: 0 0 12px; }
+.projectbar, .project-details { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; }
+.projectbar { justify-content: space-between; }
+.project-files, .project-panel .group { flex-wrap: wrap; }
+.project-files button { min-height: 32px; }
+.project-details { margin-top: 9px; align-items: start; }
+.project-details details[open] { flex-basis: 100%; }
+.project-details summary { width: fit-content; cursor: pointer; color: var(--mint); }
+.project-panel {
+  display: flex; align-items: end; gap: 10px 14px; flex-wrap: wrap;
+  padding: 12px; margin-top: 8px; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--panel);
+}
+.project-panel[hidden] { display: none; }
+.project-panel p { margin: 0; color: var(--silver); }
+.project-panel label { display: grid; gap: 4px; color: var(--silver); font-size: 12px; min-width: 0; }
+.project-panel select, .project-panel input { max-width: 100%; }
+.project-panel input { height: 36px; padding: 0 9px; }
+.history-panel > label { flex: 1 1 160px; max-width: 260px; }
+#annotation { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; max-width: 100%; }
+#linkState, #pendingSource { overflow-wrap: anywhere; }
+#linkState.unlinked { color: var(--accent); }
 .instrument, .regions { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
 .tools { padding: 13px 20px; font-size: 13px; }
 .tool { gap: 10px; }
@@ -139,6 +161,10 @@ body.drop::after { content: "Drop a WAV to open"; position: fixed; color: white;
   #inspector { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   #inspector input, select { font-size: 16px; }
   .regionbar, header { flex-wrap: wrap; }
+  .history-panel > label { max-width: 100%; }
+  #annotation { width: 100%; }
+  #annotation label { flex: 1 1 150px; }
+  #annotation input { width: 100%; font-size: 16px; }
 }
 #vary { margin-right: auto; margin-left: 14px; color: var(--mint); border-color: #41645f; background: #1b302f; min-height: 32px; }
 #vary:hover:enabled, #vary[aria-expanded=true] { background: #224442; }
