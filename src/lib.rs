@@ -1,4 +1,5 @@
 //! Morpheus v1. A recipe is replayed against the original PCM, never an image.
+pub mod clock;
 pub mod dsp;
 mod json;
 pub mod project;

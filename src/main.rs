@@ -1,7 +1,7 @@
 mod project_cli;
 mod project_store;
 
-use morpheus::{analyze, digest, fixture, render, variation, wav, Recipe, MAX_RECIPE_BYTES};
+use morpheus::{analyze, clock, digest, fixture, render, variation, wav, Recipe, MAX_RECIPE_BYTES};
 use serde_json::json;
 use std::{
     env,
@@ -18,6 +18,7 @@ const USAGE: &str = "Morpheus • spectral editor
   morpheus suggest SOURCE.wav RECIPE.json SEED
   morpheus vary SOURCE.wav RECIPE.json SEED NEW_DIRECTORY
   morpheus project --help
+  morpheus schedule CLOCK.json
 Use 16-bit PCM WAV, mono or stereo, 8–96 kHz, at most 30 seconds.
 Output paths must be new. Render statistics are written to stdout.";
 
@@ -123,6 +124,14 @@ fn run() -> Result<(), String> {
         [cmd, input, recipe, seed] if cmd == "suggest" => vary(input, recipe, seed, None),
         [cmd, input, recipe, seed, dest] if cmd == "vary" => vary(input, recipe, seed, Some(dest)),
         [cmd, rest @ ..] if cmd == "project" => project_cli::run(rest),
+        [cmd, path] if cmd == "schedule" => {
+            let report = clock::schedule(&read(path, clock::MAX_CLOCK_BYTES)?)?;
+            println!(
+                "{}",
+                serde_json::to_string(&report).map_err(|e| e.to_string())?
+            );
+            Ok(())
+        }
         _ => Err(USAGE.into()),
     }
 }
