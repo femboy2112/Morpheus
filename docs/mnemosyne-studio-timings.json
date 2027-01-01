@@ -1,0 +1,837 @@
+{
+  "host": {
+    "processor": "Intel Xeon Platinum 8573C",
+    "os": "Debian GNU/Linux 13",
+    "rust": "1.101.0",
+    "reference_commit": "ce9973c",
+    "scope": "Cloud VM, both candidate variants use the same renderer and 32 MiB cache"
+  },
+  "before_binary": {
+    "machine": "x86_64",
+    "kernel": "6.18.64",
+    "chromium": "156.0.8078.79",
+    "viewport": [
+      1366,
+      768
+    ],
+    "rows": [
+      {
+        "build": "candidate",
+        "case": "edits",
+        "seconds": 4,
+        "rate": 24000,
+        "first": {
+          "resource_timing": {
+            "duration_ms": 159.80000000004657,
+            "encoded_bytes": 1005123
+          },
+          "input_to_paint_ms": 307.1,
+          "response_bytes": 1005123,
+          "server_timing": "queue;dur=0.01, body;dur=11.52, engine;dur=104.58, encoding;dur=16.77",
+          "preview_cache": "miss"
+        },
+        "repeats": [
+          {
+            "resource_timing": {
+              "duration_ms": 149.09999999997672,
+              "encoded_bytes": 1005590
+            },
+            "input_to_paint_ms": 294.3,
+            "response_bytes": 1005590,
+            "server_timing": "queue;dur=0.01, body;dur=2.20, engine;dur=96.45, encoding;dur=34.49",
+            "preview_cache": "miss"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 192.90000000002328,
+              "encoded_bytes": 1006176
+            },
+            "input_to_paint_ms": 279.8,
+            "response_bytes": 1006176,
+            "server_timing": "queue;dur=0.01, body;dur=9.46, engine;dur=122.75, encoding;dur=37.54",
+            "preview_cache": "miss"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 149.20000000006985,
+              "encoded_bytes": 1006881
+            },
+            "input_to_paint_ms": 261,
+            "response_bytes": 1006881,
+            "server_timing": "queue;dur=0.01, body;dur=4.20, engine;dur=114.92, encoding;dur=16.72",
+            "preview_cache": "miss"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 140.90000000002328,
+              "encoded_bytes": 1007704
+            },
+            "input_to_paint_ms": 243.5,
+            "response_bytes": 1007704,
+            "server_timing": "queue;dur=0.01, body;dur=2.99, engine;dur=106.00, encoding;dur=23.46",
+            "preview_cache": "miss"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 87.40000000002328,
+              "encoded_bytes": 1008646
+            },
+            "input_to_paint_ms": 125.7,
+            "response_bytes": 1008646,
+            "server_timing": "queue;dur=0.01, body;dur=4.09, engine;dur=62.37, encoding;dur=6.78",
+            "preview_cache": "miss"
+          }
+        ],
+        "median_ms": 261,
+        "p95_ms": 294.3
+      },
+      {
+        "build": "candidate",
+        "case": "siblings",
+        "seconds": 4,
+        "rate": 24000,
+        "first": {
+          "resource_timing": {
+            "duration_ms": 113.20000000006985,
+            "encoded_bytes": 1015118
+          },
+          "input_to_paint_ms": 157.1,
+          "response_bytes": 1015118,
+          "server_timing": "queue;dur=0.01, body;dur=1.23, engine;dur=76.20, encoding;dur=18.42",
+          "preview_cache": "miss"
+        },
+        "repeats": [
+          {
+            "resource_timing": {
+              "duration_ms": 117.40000000002328,
+              "encoded_bytes": 1015119
+            },
+            "input_to_paint_ms": 190.6,
+            "response_bytes": 1015119,
+            "server_timing": "queue;dur=0.01, body;dur=5.19, engine;dur=91.36, encoding;dur=9.75",
+            "preview_cache": "miss"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 46.70000000006985,
+              "encoded_bytes": 1015119
+            },
+            "input_to_paint_ms": 164.6,
+            "response_bytes": 1015119,
+            "server_timing": "queue;dur=0.01, body;dur=4.49, engine;dur=22.75, encoding;dur=11.31",
+            "preview_cache": "hit"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 42.5,
+              "encoded_bytes": 1015120
+            },
+            "input_to_paint_ms": 136.9,
+            "response_bytes": 1015120,
+            "server_timing": "queue;dur=0.01, body;dur=1.24, engine;dur=22.64, encoding;dur=11.22",
+            "preview_cache": "hit"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 42.20000000006985,
+              "encoded_bytes": 1015119
+            },
+            "input_to_paint_ms": 134,
+            "response_bytes": 1015119,
+            "server_timing": "queue;dur=0.01, body;dur=1.22, engine;dur=25.43, encoding;dur=7.57",
+            "preview_cache": "hit"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 37.59999999997672,
+              "encoded_bytes": 1015120
+            },
+            "input_to_paint_ms": 98.6,
+            "response_bytes": 1015120,
+            "server_timing": "queue;dur=0.01, body;dur=1.05, engine;dur=23.36, encoding;dur=4.57",
+            "preview_cache": "hit"
+          }
+        ],
+        "median_ms": 136.9,
+        "p95_ms": 190.6
+      },
+      {
+        "build": "candidate",
+        "case": "edits",
+        "seconds": 30,
+        "rate": 96000,
+        "first": {
+          "resource_timing": {
+            "duration_ms": 2692.4000000000233,
+            "encoded_bytes": 15853114
+          },
+          "input_to_paint_ms": 3368.6,
+          "response_bytes": 15853114,
+          "server_timing": "queue;dur=0.01, body;dur=299.71, engine;dur=2006.35, encoding;dur=112.52",
+          "preview_cache": "miss"
+        },
+        "repeats": [
+          {
+            "resource_timing": {
+              "duration_ms": 1801.2999999999302,
+              "encoded_bytes": 15853587
+            },
+            "input_to_paint_ms": 2128.9,
+            "response_bytes": 15853587,
+            "server_timing": "queue;dur=0.01, body;dur=203.73, engine;dur=1358.81, encoding;dur=88.04",
+            "preview_cache": "miss"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 3507.6999999999534,
+              "encoded_bytes": 15854182
+            },
+            "input_to_paint_ms": 3857.6,
+            "response_bytes": 15854182,
+            "server_timing": "queue;dur=0.01, body;dur=280.79, engine;dur=2934.02, encoding;dur=105.89",
+            "preview_cache": "miss"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 3206.5,
+              "encoded_bytes": 15854903
+            },
+            "input_to_paint_ms": 3648.9,
+            "response_bytes": 15854903,
+            "server_timing": "queue;dur=0.01, body;dur=161.61, engine;dur=2356.25, encoding;dur=429.53",
+            "preview_cache": "miss"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 2626,
+              "encoded_bytes": 15855743
+            },
+            "input_to_paint_ms": 3011.7,
+            "response_bytes": 15855743,
+            "server_timing": "queue;dur=0.01, body;dur=230.49, engine;dur=2145.53, encoding;dur=99.91",
+            "preview_cache": "miss"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 1982.5,
+              "encoded_bytes": 15856701
+            },
+            "input_to_paint_ms": 2235,
+            "response_bytes": 15856701,
+            "server_timing": "queue;dur=0.01, body;dur=101.14, engine;dur=1619.39, encoding;dur=161.32",
+            "preview_cache": "miss"
+          }
+        ],
+        "median_ms": 3011.7,
+        "p95_ms": 3857.6
+      },
+      {
+        "build": "baseline",
+        "case": "edits",
+        "seconds": 4,
+        "rate": 24000,
+        "first": {
+          "resource_timing": {
+            "duration_ms": 68.09999999997672,
+            "encoded_bytes": 1003989
+          },
+          "input_to_paint_ms": 223.4,
+          "response_bytes": 1003989,
+          "server_timing": null,
+          "preview_cache": null
+        },
+        "repeats": [
+          {
+            "resource_timing": {
+              "duration_ms": 68.69999999995343,
+              "encoded_bytes": 1003989
+            },
+            "input_to_paint_ms": 345.8,
+            "response_bytes": 1003989,
+            "server_timing": null,
+            "preview_cache": null
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 84.60000000009313,
+              "encoded_bytes": 1003989
+            },
+            "input_to_paint_ms": 217.3,
+            "response_bytes": 1003989,
+            "server_timing": null,
+            "preview_cache": null
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 72.5,
+              "encoded_bytes": 1003989
+            },
+            "input_to_paint_ms": 172.6,
+            "response_bytes": 1003989,
+            "server_timing": null,
+            "preview_cache": null
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 70.30000000004657,
+              "encoded_bytes": 1003989
+            },
+            "input_to_paint_ms": 219.1,
+            "response_bytes": 1003989,
+            "server_timing": null,
+            "preview_cache": null
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 62.800000000046566,
+              "encoded_bytes": 1003989
+            },
+            "input_to_paint_ms": 187.1,
+            "response_bytes": 1003989,
+            "server_timing": null,
+            "preview_cache": null
+          }
+        ],
+        "median_ms": 217.3,
+        "p95_ms": 345.8
+      },
+      {
+        "build": "baseline",
+        "case": "edits",
+        "seconds": 30,
+        "rate": 96000,
+        "first": {
+          "resource_timing": {
+            "duration_ms": 1747.3999999999069,
+            "encoded_bytes": 15851986
+          },
+          "input_to_paint_ms": 3761.6,
+          "response_bytes": 15851986,
+          "server_timing": null,
+          "preview_cache": null
+        },
+        "repeats": [
+          {
+            "resource_timing": {
+              "duration_ms": 2146.100000000093,
+              "encoded_bytes": 15851986
+            },
+            "input_to_paint_ms": 3958.2,
+            "response_bytes": 15851986,
+            "server_timing": null,
+            "preview_cache": null
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 1898.9000000000233,
+              "encoded_bytes": 15851986
+            },
+            "input_to_paint_ms": 3588.1,
+            "response_bytes": 15851986,
+            "server_timing": null,
+            "preview_cache": null
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 1806.4000000000233,
+              "encoded_bytes": 15851990
+            },
+            "input_to_paint_ms": 3344.9,
+            "response_bytes": 15851990,
+            "server_timing": null,
+            "preview_cache": null
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 1565.6999999999534,
+              "encoded_bytes": 15851992
+            },
+            "input_to_paint_ms": 2955.6,
+            "response_bytes": 15851992,
+            "server_timing": null,
+            "preview_cache": null
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 1514.9000000000233,
+              "encoded_bytes": 15851991
+            },
+            "input_to_paint_ms": 3631.9,
+            "response_bytes": 15851991,
+            "server_timing": null,
+            "preview_cache": null
+          }
+        ],
+        "median_ms": 3588.1,
+        "p95_ms": 3958.2
+      }
+    ]
+  },
+  "binary_vs_json": {
+    "machine": "x86_64",
+    "kernel": "6.18.64",
+    "chromium": "156.0.8078.79",
+    "viewport": [
+      1366,
+      768
+    ],
+    "rows": [
+      {
+        "build": "candidate",
+        "case": "edits",
+        "seconds": 4,
+        "rate": 24000,
+        "first": {
+          "resource_timing": {
+            "duration_ms": 82.40000000002328,
+            "encoded_bytes": 754250
+          },
+          "input_to_paint_ms": 144.8,
+          "response_bytes": 754250,
+          "response_type": "application/vnd.morpheus.preview-v1",
+          "server_timing": "queue;dur=0.01, body;dur=2.68, engine;dur=72.77, encoding;dur=0.08",
+          "preview_cache": "miss"
+        },
+        "repeats": [
+          {
+            "resource_timing": {
+              "duration_ms": 60.29999999993015,
+              "encoded_bytes": 754717
+            },
+            "input_to_paint_ms": 103.7,
+            "response_bytes": 754717,
+            "response_type": "application/vnd.morpheus.preview-v1",
+            "server_timing": "queue;dur=0.01, body;dur=2.62, engine;dur=52.08, encoding;dur=0.06",
+            "preview_cache": "miss"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 67.90000000002328,
+              "encoded_bytes": 755303
+            },
+            "input_to_paint_ms": 112,
+            "response_bytes": 755303,
+            "response_type": "application/vnd.morpheus.preview-v1",
+            "server_timing": "queue;dur=0.01, body;dur=1.16, engine;dur=59.68, encoding;dur=0.07",
+            "preview_cache": "miss"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 91.39999999990687,
+              "encoded_bytes": 756008
+            },
+            "input_to_paint_ms": 168.5,
+            "response_bytes": 756008,
+            "response_type": "application/vnd.morpheus.preview-v1",
+            "server_timing": "queue;dur=0.01, body;dur=5.26, engine;dur=75.81, encoding;dur=0.07",
+            "preview_cache": "miss"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 78.30000000004657,
+              "encoded_bytes": 756831
+            },
+            "input_to_paint_ms": 128,
+            "response_bytes": 756831,
+            "response_type": "application/vnd.morpheus.preview-v1",
+            "server_timing": "queue;dur=0.00, body;dur=4.64, engine;dur=68.31, encoding;dur=0.08",
+            "preview_cache": "miss"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 64.40000000002328,
+              "encoded_bytes": 757773
+            },
+            "input_to_paint_ms": 117.1,
+            "response_bytes": 757773,
+            "response_type": "application/vnd.morpheus.preview-v1",
+            "server_timing": "queue;dur=0.01, body;dur=6.04, engine;dur=52.56, encoding;dur=0.08",
+            "preview_cache": "miss"
+          }
+        ],
+        "median_ms": 117.1,
+        "p95_ms": 168.5
+      },
+      {
+        "build": "candidate",
+        "case": "siblings",
+        "seconds": 4,
+        "rate": 24000,
+        "first": {
+          "resource_timing": {
+            "duration_ms": 74.90000000002328,
+            "encoded_bytes": 764245
+          },
+          "input_to_paint_ms": 132.7,
+          "response_bytes": 764245,
+          "response_type": "application/vnd.morpheus.preview-v1",
+          "server_timing": "queue;dur=0.01, body;dur=12.61, engine;dur=47.10, encoding;dur=0.10",
+          "preview_cache": "miss"
+        },
+        "repeats": [
+          {
+            "resource_timing": {
+              "duration_ms": 81.90000000002328,
+              "encoded_bytes": 764246
+            },
+            "input_to_paint_ms": 132.8,
+            "response_bytes": 764246,
+            "response_type": "application/vnd.morpheus.preview-v1",
+            "server_timing": "queue;dur=0.01, body;dur=3.42, engine;dur=64.65, encoding;dur=0.18",
+            "preview_cache": "miss"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 42.09999999997672,
+              "encoded_bytes": 764246
+            },
+            "input_to_paint_ms": 88.8,
+            "response_bytes": 764246,
+            "response_type": "application/vnd.morpheus.preview-v1",
+            "server_timing": "queue;dur=0.01, body;dur=12.08, engine;dur=21.35, encoding;dur=0.08",
+            "preview_cache": "hit"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 30.79999999993015,
+              "encoded_bytes": 764247
+            },
+            "input_to_paint_ms": 58.4,
+            "response_bytes": 764247,
+            "response_type": "application/vnd.morpheus.preview-v1",
+            "server_timing": "queue;dur=0.01, body;dur=10.39, engine;dur=10.69, encoding;dur=2.88",
+            "preview_cache": "hit"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 73.29999999993015,
+              "encoded_bytes": 764246
+            },
+            "input_to_paint_ms": 125.3,
+            "response_bytes": 764246,
+            "response_type": "application/vnd.morpheus.preview-v1",
+            "server_timing": "queue;dur=0.01, body;dur=5.92, engine;dur=18.31, encoding;dur=0.11",
+            "preview_cache": "hit"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 50.199999999953434,
+              "encoded_bytes": 764247
+            },
+            "input_to_paint_ms": 131,
+            "response_bytes": 764247,
+            "response_type": "application/vnd.morpheus.preview-v1",
+            "server_timing": "queue;dur=0.01, body;dur=6.53, engine;dur=18.49, encoding;dur=0.29",
+            "preview_cache": "hit"
+          }
+        ],
+        "median_ms": 125.3,
+        "p95_ms": 132.8
+      },
+      {
+        "build": "candidate",
+        "case": "edits",
+        "seconds": 30,
+        "rate": 96000,
+        "first": {
+          "resource_timing": {
+            "duration_ms": 1182.5,
+            "encoded_bytes": 11890243
+          },
+          "input_to_paint_ms": 1333.9,
+          "response_bytes": 11890243,
+          "response_type": "application/vnd.morpheus.preview-v1",
+          "server_timing": "queue;dur=0.01, body;dur=222.18, engine;dur=910.14, encoding;dur=0.11",
+          "preview_cache": "miss"
+        },
+        "repeats": [
+          {
+            "resource_timing": {
+              "duration_ms": 1281.1999999999534,
+              "encoded_bytes": 11890716
+            },
+            "input_to_paint_ms": 1426,
+            "response_bytes": 11890716,
+            "response_type": "application/vnd.morpheus.preview-v1",
+            "server_timing": "queue;dur=0.01, body;dur=44.18, engine;dur=1175.87, encoding;dur=0.10",
+            "preview_cache": "miss"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 1086,
+              "encoded_bytes": 11891311
+            },
+            "input_to_paint_ms": 1194.2,
+            "response_bytes": 11891311,
+            "response_type": "application/vnd.morpheus.preview-v1",
+            "server_timing": "queue;dur=0.01, body;dur=169.75, engine;dur=826.04, encoding;dur=0.08",
+            "preview_cache": "miss"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 953.5999999999767,
+              "encoded_bytes": 11892032
+            },
+            "input_to_paint_ms": 1042.1,
+            "response_bytes": 11892032,
+            "response_type": "application/vnd.morpheus.preview-v1",
+            "server_timing": "queue;dur=0.01, body;dur=103.44, engine;dur=819.42, encoding;dur=0.07",
+            "preview_cache": "miss"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 1083.8000000000466,
+              "encoded_bytes": 11892872
+            },
+            "input_to_paint_ms": 1169,
+            "response_bytes": 11892872,
+            "response_type": "application/vnd.morpheus.preview-v1",
+            "server_timing": "queue;dur=0.01, body;dur=95.70, engine;dur=945.23, encoding;dur=0.09",
+            "preview_cache": "miss"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 1141,
+              "encoded_bytes": 11893830
+            },
+            "input_to_paint_ms": 1224.8,
+            "response_bytes": 11893830,
+            "response_type": "application/vnd.morpheus.preview-v1",
+            "server_timing": "queue;dur=0.01, body;dur=70.15, engine;dur=1043.86, encoding;dur=0.08",
+            "preview_cache": "miss"
+          }
+        ],
+        "median_ms": 1194.2,
+        "p95_ms": 1426
+      },
+      {
+        "build": "candidate-json",
+        "case": "edits",
+        "seconds": 4,
+        "rate": 24000,
+        "first": {
+          "resource_timing": {
+            "duration_ms": 58.59999999997672,
+            "encoded_bytes": 1005123
+          },
+          "input_to_paint_ms": 114.3,
+          "response_bytes": 1005123,
+          "response_type": "application/json",
+          "server_timing": "queue;dur=0.01, body;dur=1.89, engine;dur=40.35, encoding;dur=6.87",
+          "preview_cache": "miss"
+        },
+        "repeats": [
+          {
+            "resource_timing": {
+              "duration_ms": 59.39999999990687,
+              "encoded_bytes": 1005590
+            },
+            "input_to_paint_ms": 92.1,
+            "response_bytes": 1005590,
+            "response_type": "application/json",
+            "server_timing": "queue;dur=0.01, body;dur=2.33, engine;dur=40.58, encoding;dur=7.07",
+            "preview_cache": "miss"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 56.59999999997672,
+              "encoded_bytes": 1006176
+            },
+            "input_to_paint_ms": 85.8,
+            "response_bytes": 1006176,
+            "response_type": "application/json",
+            "server_timing": "queue;dur=0.01, body;dur=2.63, engine;dur=41.87, encoding;dur=5.56",
+            "preview_cache": "miss"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 68.69999999995343,
+              "encoded_bytes": 1006881
+            },
+            "input_to_paint_ms": 99.6,
+            "response_bytes": 1006881,
+            "response_type": "application/json",
+            "server_timing": "queue;dur=0.01, body;dur=11.12, engine;dur=44.93, encoding;dur=6.21",
+            "preview_cache": "miss"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 72,
+              "encoded_bytes": 1007704
+            },
+            "input_to_paint_ms": 116.2,
+            "response_bytes": 1007704,
+            "response_type": "application/json",
+            "server_timing": "queue;dur=0.01, body;dur=4.20, engine;dur=41.36, encoding;dur=17.87",
+            "preview_cache": "miss"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 69.09999999997672,
+              "encoded_bytes": 1008646
+            },
+            "input_to_paint_ms": 103.7,
+            "response_bytes": 1008646,
+            "response_type": "application/json",
+            "server_timing": "queue;dur=0.01, body;dur=4.86, engine;dur=42.88, encoding;dur=14.55",
+            "preview_cache": "miss"
+          }
+        ],
+        "median_ms": 99.6,
+        "p95_ms": 116.2
+      },
+      {
+        "build": "candidate-json",
+        "case": "siblings",
+        "seconds": 4,
+        "rate": 24000,
+        "first": {
+          "resource_timing": {
+            "duration_ms": 69,
+            "encoded_bytes": 1015118
+          },
+          "input_to_paint_ms": 108.1,
+          "response_bytes": 1015118,
+          "response_type": "application/json",
+          "server_timing": "queue;dur=0.01, body;dur=2.65, engine;dur=44.45, encoding;dur=11.57",
+          "preview_cache": "miss"
+        },
+        "repeats": [
+          {
+            "resource_timing": {
+              "duration_ms": 70.90000000002328,
+              "encoded_bytes": 1015119
+            },
+            "input_to_paint_ms": 110.2,
+            "response_bytes": 1015119,
+            "response_type": "application/json",
+            "server_timing": "queue;dur=0.01, body;dur=8.58, engine;dur=41.64, encoding;dur=10.09",
+            "preview_cache": "miss"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 31.300000000046566,
+              "encoded_bytes": 1015119
+            },
+            "input_to_paint_ms": 83.7,
+            "response_bytes": 1015119,
+            "response_type": "application/json",
+            "server_timing": "queue;dur=0.01, body;dur=2.13, engine;dur=12.01, encoding;dur=7.68",
+            "preview_cache": "hit"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 100.30000000004657,
+              "encoded_bytes": 1015120
+            },
+            "input_to_paint_ms": 178.8,
+            "response_bytes": 1015120,
+            "response_type": "application/json",
+            "server_timing": "queue;dur=0.01, body;dur=6.52, engine;dur=21.10, encoding;dur=51.20",
+            "preview_cache": "hit"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 75.80000000004657,
+              "encoded_bytes": 1015119
+            },
+            "input_to_paint_ms": 166.2,
+            "response_bytes": 1015119,
+            "response_type": "application/json",
+            "server_timing": "queue;dur=0.01, body;dur=5.16, engine;dur=34.31, encoding;dur=13.13",
+            "preview_cache": "hit"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 46.89999999990687,
+              "encoded_bytes": 1015120
+            },
+            "input_to_paint_ms": 97.2,
+            "response_bytes": 1015120,
+            "response_type": "application/json",
+            "server_timing": "queue;dur=0.01, body;dur=7.84, engine;dur=16.53, encoding;dur=7.01",
+            "preview_cache": "hit"
+          }
+        ],
+        "median_ms": 110.2,
+        "p95_ms": 178.8
+      },
+      {
+        "build": "candidate-json",
+        "case": "edits",
+        "seconds": 30,
+        "rate": 96000,
+        "first": {
+          "resource_timing": {
+            "duration_ms": 1291.5,
+            "encoded_bytes": 15853114
+          },
+          "input_to_paint_ms": 1489.5,
+          "response_bytes": 15853114,
+          "response_type": "application/json",
+          "server_timing": "queue;dur=0.01, body;dur=50.56, engine;dur=847.62, encoding;dur=270.18",
+          "preview_cache": "miss"
+        },
+        "repeats": [
+          {
+            "resource_timing": {
+              "duration_ms": 1048.2000000000698,
+              "encoded_bytes": 15853587
+            },
+            "input_to_paint_ms": 1217.2,
+            "response_bytes": 15853587,
+            "response_type": "application/json",
+            "server_timing": "queue;dur=0.01, body;dur=56.14, engine;dur=801.92, encoding;dur=95.55",
+            "preview_cache": "miss"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 1228.2000000000698,
+              "encoded_bytes": 15854182
+            },
+            "input_to_paint_ms": 1356.5,
+            "response_bytes": 15854182,
+            "response_type": "application/json",
+            "server_timing": "queue;dur=0.01, body;dur=120.30, engine;dur=942.58, encoding;dur=81.35",
+            "preview_cache": "miss"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 1331.9000000000233,
+              "encoded_bytes": 15854903
+            },
+            "input_to_paint_ms": 1490.1,
+            "response_bytes": 15854903,
+            "response_type": "application/json",
+            "server_timing": "queue;dur=0.01, body;dur=113.35, engine;dur=1013.32, encoding;dur=109.93",
+            "preview_cache": "miss"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 1320.1999999999534,
+              "encoded_bytes": 15855743
+            },
+            "input_to_paint_ms": 1576.1,
+            "response_bytes": 15855743,
+            "response_type": "application/json",
+            "server_timing": "queue;dur=0.01, body;dur=50.33, engine;dur=984.48, encoding;dur=153.45",
+            "preview_cache": "miss"
+          },
+          {
+            "resource_timing": {
+              "duration_ms": 1334.2999999999302,
+              "encoded_bytes": 15856701
+            },
+            "input_to_paint_ms": 1565.9,
+            "response_bytes": 15856701,
+            "response_type": "application/json",
+            "server_timing": "queue;dur=0.01, body;dur=85.32, engine;dur=1081.96, encoding;dur=108.88",
+            "preview_cache": "miss"
+          }
+        ],
+        "median_ms": 1490.1,
+        "p95_ms": 1576.1
+      }
+    ]
+  }
+}

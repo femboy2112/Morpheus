@@ -2,7 +2,10 @@
 //! the *complex* coefficients of the original, identically on both channels.
 use rustfft::{num_complex::Complex64, Fft, FftPlanner};
 use serde::{Deserialize, Serialize};
-use std::{f64::consts::TAU, sync::Arc};
+use std::{f64::consts::TAU, ops::Range, sync::Arc};
+
+mod incremental;
+pub use incremental::{IncrementalRender, Preview, MAX_TRANSFORM_CACHE_BYTES};
 
 const N: usize = 2048;
 const HALF: usize = N / 2;
@@ -122,9 +125,16 @@ fn gains(brushes: &[SpectralBrush], center: usize, sample_rate: u32, out: &mut [
         steps[last + 1] -= right;
     }
     let mut db = 0.0;
+    let mut previous = 0.0;
+    let mut linear = 1.0;
     for (gain, step) in out.iter_mut().zip(steps) {
         db += step;
-        *gain = 10.0_f64.powf(db.clamp(MIN_DB, MAX_DB) / 20.0);
+        let limited = db.clamp(MIN_DB, MAX_DB);
+        if limited != previous {
+            linear = 10.0_f64.powf(limited / 20.0);
+            previous = limited;
+        }
+        *gain = linear;
     }
 }
 
@@ -136,53 +146,102 @@ pub fn apply(
     brushes: &[SpectralBrush],
 ) -> Result<Vec<Vec<f32>>, String> {
     let frames = check_audio(samples, sample_rate)?;
-    for b in brushes {
-        validate(b, sample_rate, frames)?;
-    }
+    validate_brushes(brushes, sample_rate, frames)?;
     if brushes.is_empty() {
         return Ok(samples.to_vec());
     }
+    Synthesis::new().render(samples, sample_rate, brushes, 0..frames, &[])
+}
 
-    let mut analysis = Analysis::new();
-    let inverse = FftPlanner::new().plan_fft_inverse(N);
-    let mut scratch = vec![Complex64::default(); inverse.get_inplace_scratch_len()];
-    let mut output = vec![vec![0.0_f32; frames]; samples.len()];
-    let mut mask = [0.0; HALF + 1];
-    // Include every window overlapping the file. With a quarter-window
-    // hop, the four periodic Hann squares sum to 3/2 at *every* sample.
-    let scale = 1.0 / (1.5 * N as f64);
-    for end in (HOP..frames + N).step_by(HOP) {
-        gains(
-            brushes,
-            end.saturating_sub(HALF).min(frames),
-            sample_rate,
-            &mut mask,
-        );
-        for (input, rendered) in samples.iter().zip(&mut output) {
-            analysis.analyze(input, end);
-            for (k, bin) in analysis.bins.iter_mut().enumerate() {
-                *bin *= mask[k.min(N - k)];
-            }
-            inverse.process_with_scratch(&mut analysis.bins, &mut scratch);
-            let overlap = &mut rendered[end.saturating_sub(N)..end.min(frames)];
-            for (offset, sample) in overlap.iter_mut().enumerate() {
-                let j = N.saturating_sub(end) + offset;
-                *sample += (analysis.bins[j].re * analysis.window[j] * scale) as f32;
-            }
+fn validate_brushes(brushes: &[SpectralBrush], rate: u32, frames: usize) -> Result<(), String> {
+    for b in brushes {
+        validate(b, rate, frames)?;
+    }
+    Ok(())
+}
+
+struct Synthesis {
+    analysis: Analysis,
+    inverse: Arc<dyn Fft<f64>>,
+    scratch: Vec<Complex64>,
+}
+
+impl Synthesis {
+    fn new() -> Self {
+        let inverse = FftPlanner::new().plan_fft_inverse(N);
+        Self {
+            analysis: Analysis::new(),
+            scratch: vec![Complex64::default(); inverse.get_inplace_scratch_len()],
+            inverse,
         }
     }
-    if output.iter().flatten().any(|x| !x.is_finite()) {
-        return Err("render exceeds floating-point range".into());
+
+    fn render(
+        &mut self,
+        samples: &[Vec<f32>],
+        sample_rate: u32,
+        brushes: &[SpectralBrush],
+        span: Range<usize>,
+        transforms: &[Complex64],
+    ) -> Result<Vec<Vec<f32>>, String> {
+        let frames = samples[0].len();
+        let mut output = vec![vec![0.0_f32; span.len()]; samples.len()];
+        let mut mask = [0.0; HALF + 1];
+        // Include every window overlapping the span, in the full render's
+        // order. The shifted Hann squares sum to 3/2 at every sample.
+        let scale = 1.0 / (1.5 * N as f64);
+        let first_end = (span.start / HOP + 1) * HOP;
+        for end in (first_end..span.end + N).step_by(HOP) {
+            gains(
+                brushes,
+                end.saturating_sub(HALF).min(frames),
+                sample_rate,
+                &mut mask,
+            );
+            for (channel, (input, rendered)) in samples.iter().zip(&mut output).enumerate() {
+                if transforms.is_empty() {
+                    self.analysis.analyze(input, end);
+                } else {
+                    let base = ((end / HOP - 1) * samples.len() + channel) * N;
+                    self.analysis
+                        .bins
+                        .copy_from_slice(&transforms[base..base + N]);
+                }
+                for (k, bin) in self.analysis.bins.iter_mut().enumerate() {
+                    *bin *= mask[k.min(N - k)];
+                }
+                self.inverse
+                    .process_with_scratch(&mut self.analysis.bins, &mut self.scratch);
+                let start = end.saturating_sub(N).max(span.start);
+                let stop = end.min(span.end);
+                let window_start = N - (end - start);
+                for (offset, sample) in rendered[start - span.start..stop - span.start]
+                    .iter_mut()
+                    .enumerate()
+                {
+                    let j = window_start + offset;
+                    *sample += (self.analysis.bins[j].re * self.analysis.window[j] * scale) as f32;
+                }
+            }
+        }
+        if output.iter().flatten().any(|x| !x.is_finite()) {
+            return Err("render exceeds floating-point range".into());
+        }
+        Ok(output)
     }
-    Ok(output)
 }
 
 // Project a cell onto all overlapping pixels, including when zoomed in.
-fn pixels(left: usize, right: usize, extent: usize, count: usize) -> std::ops::Range<usize> {
+fn pixels(left: usize, right: usize, extent: usize, count: usize) -> Range<usize> {
     let scale = count as f64 / extent as f64;
     let first = (left as f64 * scale).floor() as usize;
     let past = (right as f64 * scale).ceil() as usize;
     first..past.min(count)
+}
+
+fn display_level(amplitude: f64) -> u8 {
+    let db = (20.0 * amplitude.log10()).clamp(-96.0, 0.0);
+    ((db + 96.0) * 255.0 / 96.0).round() as u8
 }
 
 /// Row-major grayscale, left to right in time, Nyquist at the top, DC at
@@ -200,12 +259,24 @@ pub fn spectrum(
     }
     let mut image = vec![0u8; width * height];
     let mut analysis = Analysis::new();
-    let rows: Vec<_> = (0..=HALF)
+    let rows_for_bin: Vec<_> = (0..=HALF)
         .map(|bin| {
             let y = 2 * (HALF - bin);
             pixels(y.saturating_sub(1), y + 1, N, height)
         })
         .collect();
+    // The level map is monotone: quantizing the strongest amplitude gives
+    // exactly the strongest quantized level. Pool channels and frequency
+    // bins before taking logarithms. For a tall image, pool by bin instead
+    // of applying the same logarithm to every row that bin covers.
+    let bins: Vec<_> = (0..=HALF).map(|bin| bin..bin + 1).collect();
+    let rows: Vec<_> = (0..height.min(HALF + 1)).map(|row| row..row + 1).collect();
+    let (buckets_for_bin, rows_for_bucket) = if height <= HALF + 1 {
+        (&rows_for_bin, &rows)
+    } else {
+        (&bins, &rows_for_bin)
+    };
+    let mut peaks = vec![0.0_f64; rows_for_bucket.len()];
     for center in (0..frames + HOP / 2).step_by(HOP) {
         let columns = pixels(
             center.saturating_sub(HOP / 2),
@@ -213,20 +284,25 @@ pub fn spectrum(
             frames,
             width,
         );
+        peaks.fill(0.0);
         for channel in samples {
             analysis.analyze(channel, center + HALF);
-            for (k, (bin, ys)) in analysis.bins.iter().zip(&rows).enumerate() {
+            for (k, (bin, buckets)) in analysis.bins.iter().zip(buckets_for_bin).enumerate() {
                 // Correct for the Hann coherent gain and the omitted negative
                 // frequencies. DC and Nyquist each occur only once.
                 let factor = if k == 0 || k == HALF { 2.0 } else { 4.0 };
                 let amplitude = bin.norm() * factor / N as f64;
-                let db = (20.0 * amplitude.log10()).clamp(-96.0, 0.0);
-                let level = ((db + 96.0) * 255.0 / 96.0).round() as u8;
-                for y in ys.clone() {
-                    let start = y * width;
-                    for pixel in &mut image[start + columns.start..start + columns.end] {
-                        *pixel = (*pixel).max(level);
-                    }
+                for peak in &mut peaks[buckets.clone()] {
+                    *peak = peak.max(amplitude);
+                }
+            }
+        }
+        for (&peak, rows) in peaks.iter().zip(rows_for_bucket) {
+            let level = display_level(peak);
+            for y in rows.clone() {
+                let start = y * width;
+                for pixel in &mut image[start + columns.start..start + columns.end] {
+                    *pixel = (*pixel).max(level);
                 }
             }
         }
@@ -343,6 +419,55 @@ mod tests {
         assert_eq!(image[32 * 12 + 6], 0);
         assert_eq!(image, spectrum(&[input], RATE, 12, 256).unwrap());
         assert_eq!(spectrum(&[vec![0.0]], RATE, 3, 2).unwrap(), vec![0; 6]);
+    }
+
+    #[test]
+    fn pooled_projection_matches_per_bin_quantization() {
+        fn reference(samples: &[Vec<f32>], width: usize, height: usize) -> Vec<u8> {
+            let frames = samples[0].len();
+            let mut image = vec![0; width * height];
+            let mut analysis = Analysis::new();
+            for center in (0..frames + HOP / 2).step_by(HOP) {
+                let xs = pixels(
+                    center.saturating_sub(HOP / 2),
+                    center + HOP / 2,
+                    frames,
+                    width,
+                );
+                for channel in samples {
+                    analysis.analyze(channel, center + HALF);
+                    for (k, bin) in analysis.bins[..=HALF].iter().enumerate() {
+                        let y = 2 * (HALF - k);
+                        let ys = pixels(y.saturating_sub(1), y + 1, N, height);
+                        let factor = if k == 0 || k == HALF { 2.0 } else { 4.0 };
+                        let level = display_level(bin.norm() * factor / N as f64);
+                        for y in ys {
+                            for x in xs.clone() {
+                                let pixel = &mut image[y * width + x];
+                                *pixel = (*pixel).max(level);
+                            }
+                        }
+                    }
+                }
+            }
+            image
+        }
+
+        let samples = vec![
+            (0..3 * N + 17)
+                .map(|i| (i % 7) as f32 / 8.0 * sine(151, i))
+                .collect(),
+            (0..3 * N + 17)
+                .map(|i| 0.03 + 0.91 * sine(683, i) + if i % 2 == 0 { 0.02 } else { -0.02 })
+                .collect(),
+        ];
+        for (width, height) in [(1, 1), (17, 16), (960, 384), (5, 1025), (8, 1300)] {
+            assert_eq!(
+                spectrum(&samples, RATE, width, height).unwrap(),
+                reference(&samples, width, height),
+                "{width}×{height}"
+            );
+        }
     }
 
     #[test]

@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "sample_rate": 24000,
+  "frames": 96000,
+  "partials": [
+    {
+      "start_frame": 6000,
+      "end_frame": 54000,
+      "start_hz": 440,
+      "end_hz": 880,
+      "phase_turns": 0.125,
+      "gain_db": -18,
+      "attack_frames": 240,
+      "release_frames": 720,
+      "pan": -0.65
+    },
+    {
+      "start_frame": 33000,
+      "end_frame": 85500,
+      "start_hz": 2700,
+      "end_hz": 1100,
+      "phase_turns": 0,
+      "gain_db": -24,
+      "attack_frames": 720,
+      "release_frames": 1200,
+      "pan": 0.5
+    }
+  ]
+}

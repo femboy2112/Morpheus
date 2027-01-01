@@ -3,15 +3,18 @@ import json
 import os
 from pathlib import Path
 import subprocess
+from struct import iter_unpack
 import sys
 from tempfile import TemporaryDirectory
 from urllib.parse import urlparse
+import wave
 
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 BIN = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "target/release/morpheus").resolve()
 LAPTOP = {"width": 1366, "height": 768}
+PREVIEW_MIME = "application/vnd.morpheus.preview-v1"
 
 
 def ready(page):
@@ -30,11 +33,107 @@ def save_file(page, control, path):
     saved.value.save_as(path)
 
 
+def delayed_preview(page):
+    # Return a real, completed engine response after cancellation. Deliberately
+    # ignore that request's AbortSignal at the transport layer to verify that
+    # the studio itself refuses to publish its old project or preview.
+    page.evaluate("""() => {
+        const fetchOriginal = window.fetch;
+        window.fetch = async (url, options) => {
+            if (url !== '/project/apply') return fetchOriginal(url, options);
+            window.fetch = fetchOriginal;
+            window.firstPreviewSignal = options.signal;
+            const response = await fetchOriginal(url, { ...options, signal: undefined });
+            const result = await response.arrayBuffer();
+            await new Promise(resolve => { window.finishLatePreview = resolve; });
+            const read = async () => {
+                window.latePreviewRead = true;
+                return result;
+            };
+            return {
+                ok: response.ok, headers: response.headers,
+                arrayBuffer: read,
+                json: async () => JSON.parse(new TextDecoder().decode(await read()))
+            };
+        };
+    }""")
+    snapshot = """() => [
+        document.querySelector('#revisions').value,
+        document.querySelector('#player').src,
+        document.querySelector('#spectrum').toDataURL()
+    ]"""
+    previous = page.evaluate(snapshot)
+    page.locator("#clear").click()
+    page.wait_for_function("() => typeof window.finishLatePreview === 'function'")
+    press(page, "cancelPreview")
+    assert page.evaluate("window.firstPreviewSignal.aborted")
+    assert page.evaluate(snapshot) == previous
+
+    page.locator("#db").fill("-31")
+    page.locator("#db").press("Enter")
+    ready(page)
+    updated = page.evaluate(snapshot)
+    assert all(before != after for before, after in zip(previous, updated))
+    page.evaluate("window.finishLatePreview()")
+    page.wait_for_function("() => window.latePreviewRead === true")
+    assert page.evaluate(snapshot) == updated
+    assert not page.locator("#status.warning").count()
+
+
+def preview_transport(page):
+    route_pattern = "**/project/apply"
+    for payload, diagnostic in (
+        (b"\xff" * 4, "Invalid preview header length"),
+        (b"\x02\x00\x00\x00{}trailing", "Unexpected bytes after the preview"),
+    ):
+        page.route(route_pattern, lambda route: route.fulfill(
+            status=200, content_type=PREVIEW_MIME, body=payload))
+        before = page.locator("#revisions").input_value()
+        page.locator("#clear").click()
+        page.locator("#status.warning").wait_for()
+        assert diagnostic in page.locator("#status").inner_text()
+        assert page.locator("#revisions").input_value() == before
+        assert page.locator("#count").inner_text() == "3"
+        page.unroute(route_pattern)
+
+    page.route(route_pattern, lambda route: route.continue_(
+        headers={**route.request.headers, "accept": "application/json"}))
+    with page.expect_response(lambda response: response.url.endswith("/project/apply")) as legacy:
+        press(page, "clear")
+    assert legacy.value.headers["content-type"] == "application/json"
+    assert page.locator("#count").inner_text() == "0"
+    page.unroute(route_pattern)
+
+
+def match_audition(page, original, edited, tmp):
+    def signal_level(path):
+        with wave.open(str(path), "rb") as wav:
+            channels, frames = wav.getnchannels(), wav.getnframes()
+            squares = sum(value * value for (value,) in iter_unpack("<h", wav.readframes(frames)))
+        return (squares / (channels * frames)) ** 0.5
+
+    source_rms, edit_rms = signal_level(original), signal_level(edited)
+    assert 0 < edit_rms < source_rms
+    press(page, "matchLevel")
+    press(page, "source")
+    page.wait_for_function("expected => Math.abs(document.querySelector('#player').volume - expected) < 1e-7",
+                           arg=edit_rms / source_rms)
+    result = tmp / "level-matched-export.wav"
+    save_file(page, "export", result)
+    assert result.read_bytes() == edited.read_bytes()
+    press(page, "edited")
+    page.wait_for_function("() => document.querySelector('#player').volume === 1")
+    press(page, "matchLevel")
+    assert not page.locator("#monitorGain").is_visible()
+
+
 def run(page, url, tmp):
     errors = []
     page.on("pageerror", lambda err: errors.append(str(err)))
     page.set_default_timeout(10000)
-    page.goto(url)
+    with page.expect_response(lambda response: response.url.endswith("/project/init")) as opened:
+        page.goto(url)
+    assert opened.value.headers["content-type"] == PREVIEW_MIME
 
     def click(selector):
         press(page, selector)
@@ -92,7 +191,9 @@ def run(page, url, tmp):
     subprocess.run([BIN, "fixture", probe], check=True)
     subprocess.run([BIN, "render", probe, edit, replay], check=True)
     assert wav.read_bytes() == replay.read_bytes(), "UI/CLI mismatch"
-    click("clear")
+    match_audition(page, probe, wav, tmp)
+    delayed_preview(page)
+    preview_transport(page)
     count(0)
     page.locator("#recipeFile").set_input_files(edit)
     ready(page)

@@ -1,7 +1,9 @@
 """Check the loopback service, restricted routes and input handling with stdlib."""
 import http.client
+import base64
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -16,7 +18,8 @@ class LocalService(unittest.TestCase):
     def setUpClass(cls):
         cls.process = subprocess.Popen(
             [sys.executable, str(ROOT / "scripts/studio.py"), "--binary", BIN, "--port", "0"],
-            stdout=subprocess.PIPE, text=True)
+            stdout=subprocess.PIPE, text=True,
+            env={**os.environ, "MORPHEUS_PREVIEW_CACHE_BYTES": "33554432"})
         cls.addClassCleanup(cls.stop)
         cls.url = cls.process.stdout.readline().strip().rstrip("/")
         assert cls.url.startswith("http://127.0.0.1:")
@@ -37,6 +40,8 @@ class LocalService(unittest.TestCase):
         self.assertEqual(response.status, expected, data[:100])
         self.assertIsNone(response.getheader("Access-Control-Allow-Origin"))
         self.assertEqual(response.getheader("Cache-Control"), "no-store")
+        self.preview_cache = response.getheader("X-Morpheus-Preview-Cache")
+        self.response_type = response.getheader("Content-Type")
         return data
 
     def test_scope(self):
@@ -50,14 +55,15 @@ class LocalService(unittest.TestCase):
         self.request("/process", 413, "POST", Origin=self.url, **{"Content-Length":"99999999"})
         self.request("/process", 400, "POST", b"bad", Origin=self.url)
 
-    def post(self, path, fields, expected):
+    def post(self, path, fields, expected, accept="application/json"):
         body = b"".join(
             b'--probe-boundary\r\nContent-Disposition: form-data; name="' + key
             + b'"; filename="../../outside.wav"\r\n\r\n' + item + b'\r\n'
             for key, item in fields)
-        return json.loads(self.request(path, expected, "POST", body + b"--probe-boundary--",
-                          Origin=self.url,
-                          **{"Content-Type": "multipart/form-data; boundary=probe-boundary"}))
+        result = self.request(path, expected, "POST", body + b"--probe-boundary--",
+                              Origin=self.url, Accept=accept,
+                              **{"Content-Type": "multipart/form-data; boundary=probe-boundary"})
+        return json.loads(result) if self.response_type == "application/json" else result
 
     def test_multipart(self):
         src = self.request("/fixture.wav", 200)
@@ -93,6 +99,61 @@ class LocalService(unittest.TestCase):
         bad = (b"command", b'{"op":"checkout","revision":999}')
         self.assertIn("error", self.post("/project/apply", [project, bad], 400))
         self.request("/project/apply", 403, "POST", Origin="https://other.invalid")
+
+
+    def test_project_preview_cache_checks_source_on_hits(self):
+        src = self.request("/fixture.wav", 200)
+        audio = (b"audio", src)
+        result = self.post("/project/init", [audio, (b"label", b"sample.wav")], 200)
+
+        def apply(document, command, source=audio, expected=200):
+            return self.post("/project/apply", [
+                (b"project", document["project"].encode()),
+                (b"command", json.dumps(command).encode()), source,
+            ], expected)
+
+        generated = apply(result, {"op": "generate", "seed": "2112"})
+        children = json.loads(generated["project"])["groups"][0]["children"]
+        take = {"op": "checkout", "revision": children[0]}
+        first = apply(generated, take)
+        self.assertEqual(self.preview_cache, "miss")
+        second = apply(first, {"op": "checkout", "revision": children[1]})
+        wrong = (b"audio", src[:-1] + bytes([src[-1] ^ 1]))
+        self.assertIn("digest", apply(second, take, wrong, 400)["error"].lower())
+        revisited = apply(second, take)
+        self.assertEqual(self.preview_cache, "hit")
+        self.assertEqual(first["preview"], revisited["preview"])
+
+
+    def test_binary_preview_matches_json_audio_and_spectrum(self):
+        mime = "application/vnd.morpheus.preview-v1"
+        source = self.request("/fixture.wav", 200)
+        audio = (b"audio", source)
+        initial = self.post("/project/init", [audio, (b"label", "Dépôt".encode())], 200)
+        recipe = json.loads((ROOT / "examples/cut.json").read_text())
+        command = (b"command", json.dumps({"op": "edit", "recipe": recipe}).encode())
+        edited = self.post("/project/apply", [audio, (b"project", initial["project"].encode()),
+                                              command], 200)
+        project = (b"project", edited["project"].encode())
+        baseline = self.post("/project/open", [project, audio], 200)
+        binary = self.post("/project/open", [project, audio], 200, mime)
+        self.assertEqual(self.response_type, mime)
+        header_bytes = int.from_bytes(binary[:4], "little")
+        offset = 4 + header_bytes
+        header = json.loads(binary[4:offset])
+        self.assertEqual(header["project"], baseline["project"])
+        for key in ("preview", "original"):
+            for field in ("audio", "pixels"):
+                size = header[key][{"audio": "audio_bytes", "pixels": "pixel_bytes"}[field]]
+                expected = base64.b64decode(baseline[key][field])
+                self.assertEqual(binary[offset:offset + size], expected)
+                offset += size
+        self.assertEqual(offset, len(binary))
+        self.assertLess(len(binary), sum(len(preview["audio"]) + len(preview["pixels"])
+                                        for preview in (baseline["preview"], baseline["original"])))
+        self.assertEqual(self.post("/project/inspect", [project], 200, mime)["project"],
+                         edited["project"])
+        self.assertIn("error", self.post("/project/open", [project, (b"audio", b"bad")], 400, mime))
 
 
 if __name__ == "__main__":

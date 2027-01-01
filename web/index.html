@@ -135,12 +135,17 @@
           <button id="source" aria-pressed="false" title="Original (A)" disabled>A · Original</button>
           <button id="edited" aria-pressed="true" title="Edited (B)" disabled>B · Edited</button>
         </div>
+        <div class="group">
+          <button id="matchLevel" aria-pressed="false" title="Attenuate the louder A/B view to the same full-clip RMS" disabled>Match A/B level</button>
+          <output id="monitorGain" class="mono" hidden></output>
+        </div>
         <div class="mono legend" title="Peak spectral magnitude across channels">−96 <i></i> 0 dBFS</div>
       </div>
     </section>
 
     <div class="readout">
       <span role="status" id="status">Analyzing audio…</span>
+      <button id="cancelPreview" hidden>Cancel preview</button>
       <span id="peak" class="mono"></span>
     </div>
 

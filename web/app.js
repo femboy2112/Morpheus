@@ -5,8 +5,13 @@ const canvas = $('spectrum');
 const player = $('player');
 const MAX_REGIONS = 128;
 const MAX_PROJECT = 8 * 1024 * 1024;
+const MAX_AUDIO = 12 * 1024 * 1024;
+const PREVIEW_MIME = 'application/vnd.morpheus.preview-v1';
+const MAX_PREVIEW_HEADER = 2 * MAX_PROJECT + 64 * 1024;
 let clip, original, edited, busy = false, comparing = false, dirty = false;
 let project, projectText, pending, fixture;
+let activeOperation;
+let matchLevel = false;
 let familyIndex = -1, historyIndex;
 let brushes = [], selected = -1, drag = null;
 let recovery, recoveryAvailable = false, keepPrevious = false;
@@ -17,7 +22,7 @@ function status(message, error = false) {
 }
 
 function controls() {
-  for (const id of ['play', 'stop', 'seek', 'source', 'edited', 'export', 'load',
+  for (const id of ['play', 'stop', 'seek', 'source', 'edited', 'matchLevel', 'export', 'load',
     'save', 'region', 'apply', 'start', 'end', 'low', 'high', 'db', 'relink', 'saveProject']) {
     $(id).disabled = busy || !clip;
   }
@@ -43,6 +48,7 @@ function controls() {
   $('recoverCurrent').disabled = busy || !recovery?.current;
   $('recoverPrevious').disabled = busy || !recovery?.previous;
   $('clearRecovery').disabled = busy || !recovery;
+  $('cancelPreview').hidden = !activeOperation?.abort;
   document.body.classList.toggle('busy', busy);
   canvas.style.cursor = busy ? 'progress' : 'crosshair';
 }
@@ -62,8 +68,10 @@ function linkState() {
 
 // Publish the new project and preview together, after the request completes.
 // In-flight work never commits after a later selection.
-async function operation(work, message = 'Rendering…') {
+async function operation(work, message = 'Rendering…', cancelable = false) {
   if (busy) return;
+  const job = { abort: cancelable ? new AbortController() : null, focus: document.activeElement };
+  activeOperation = job;
   busy = true;
   drag = null;
   overlay();
@@ -72,17 +80,37 @@ async function operation(work, message = 'Rendering…') {
   controls();
   status(message);
   try {
-    const result = await work();
-    status(result || (familyIndex >= 0 ? 'Each choice adds one cut to the parent. Branch again from the current edit.' :
-      'Click the time ruler to seek. Space plays or pauses. A and B switch views.'));
+    const result = await work(job);
+    if (activeOperation === job) {
+      status(result || (familyIndex >= 0 ? 'Each choice adds one cut to the parent. Branch again from the current edit.' :
+        'Click the time ruler to seek. Space plays or pauses. A and B switch views.'));
+    }
   } catch (err) {
-    status(err.message, true);
+    if (activeOperation === job) status(err.message, true);
   } finally {
-    busy = false;
-    linkState();
-    controls();
+    if (activeOperation === job) finishOperation();
   }
 }
+
+function finishOperation() {
+  activeOperation = null;
+  busy = false;
+  linkState();
+  controls();
+}
+
+function requireActive(job) {
+  if (activeOperation !== job) throw new DOMException('Preview superseded.', 'AbortError');
+}
+
+$('cancelPreview').onclick = () => {
+  const job = activeOperation;
+  if (!job?.abort) return;
+  finishOperation();
+  job.abort.abort();
+  status('Preview canceled. Kept the current edit.');
+  job.focus?.focus({ preventScroll: true });
+};
 
 function bytes(base64) {
   if (Uint8Array.fromBase64) return Uint8Array.fromBase64(base64);
@@ -92,26 +120,74 @@ function bytes(base64) {
   return result;
 }
 
-async function request(path, fields) {
-  if (fields.audio?.size > 12 * 1024 * 1024) throw Error('Choose a WAV up to 12 MiB.');
+function parsePreviewPacket(buffer) {
+  if (buffer.byteLength < 4) throw Error('Incomplete preview header.');
+  const length = new DataView(buffer).getUint32(0, true);
+  let offset = 4 + length;
+  if (!length || length > MAX_PREVIEW_HEADER || offset > buffer.byteLength) {
+    throw Error('Invalid preview header length.');
+  }
+  const packet = new Uint8Array(buffer);
+  const header = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+  const data = JSON.parse(header.decode(packet.subarray(4, offset)));
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error('Invalid preview header.');
+  for (const section of [data.preview, data.original]) {
+    if (section == null) continue;
+    if (typeof section !== 'object' || Array.isArray(section)) throw Error('Invalid preview section.');
+    const audioSize = section.audio_bytes;
+    const pixelSize = section.pixel_bytes;
+    if (!Number.isSafeInteger(audioSize) || audioSize < 46 || audioSize > MAX_AUDIO ||
+        pixelSize !== canvas.width * canvas.height || 'audio' in section || 'pixels' in section) {
+      throw Error('Invalid preview payload size.');
+    }
+    const end = offset + audioSize + pixelSize;
+    if (end > packet.length) throw Error('Incomplete preview payload.');
+    section.audio = packet.subarray(offset, offset + audioSize);
+    section.pixels = packet.slice(offset + audioSize, end);
+    offset = end;
+  }
+  if (offset !== packet.length) throw Error('Unexpected bytes after the preview.');
+  return data;
+}
+
+async function request(path, fields, job) {
+  requireActive(job);
+  if (fields.audio?.size > MAX_AUDIO) throw Error('Choose a WAV up to 12 MiB.');
   const body = new FormData();
   for (const [key, value] of Object.entries(fields)) {
     // Blob parts preserve the project's exact serialized JSON through FormData,
     // including newline style and the spelling of floating-point values.
     body.append(key, key === 'project' || key === 'command' ? new Blob([value]) : value);
   }
-  const response = await fetch('/project/' + path, { method: 'POST', body });
-  const data = await response.json();
+  const response = await fetch('/project/' + path, {
+    method: 'POST', body, signal: job.abort?.signal, headers: { Accept: PREVIEW_MIME }
+  });
+  let data;
+  if (response.ok && response.headers.get('Content-Type') === PREVIEW_MIME) {
+    const expected = Number(response.headers.get('Content-Length'));
+    const limit = 4 + MAX_PREVIEW_HEADER + 2 * (MAX_AUDIO + canvas.width * canvas.height);
+    if (!Number.isSafeInteger(expected) || expected < 4 || expected > limit) {
+      throw Error('Invalid preview response length.');
+    }
+    const received = await response.arrayBuffer();
+    requireActive(job);
+    if (received.byteLength !== expected) throw Error('Incomplete preview response.');
+    data = parsePreviewPacket(received);
+  } else {
+    data = await response.json();
+  }
+  requireActive(job);
   if (!response.ok || data.error) throw Error(data.error || 'Could not complete this project operation.');
   return data;
 }
 
 function readPreview(data) {
-  const pixels = bytes(data.pixels);
+  const pixels = data.pixels instanceof Uint8Array ? data.pixels : bytes(data.pixels);
   if (pixels.length !== canvas.width * canvas.height) throw Error('Unexpected spectrum size.');
-  const audio = new Blob([bytes(data.audio)], { type: 'audio/wav' });
+  const wav = data.audio instanceof Uint8Array ? data.audio : bytes(data.audio);
+  const audio = new Blob([wav], { type: 'audio/wav' });
   return {
-    url: URL.createObjectURL(audio), pixels,
+    url: URL.createObjectURL(audio), audio, pixels,
     peak: data.peak, clipped: data.clipped_samples,
     rate: data.sample_rate, duration: data.frames / data.sample_rate, channels: data.channels
   };
@@ -162,30 +238,32 @@ function installProject(data, file, modified = false) {
 }
 
 function openClip(file) {
-  operation(async () => {
+  operation(async job => {
     const builtin = !file;
     if (builtin) {
-      const response = await fetch('/fixture.wav');
+      const response = await fetch('/fixture.wav', { signal: job.abort?.signal });
       if (!response.ok) throw Error('Fixture unavailable. Open a WAV to begin.');
       file = new File([await response.blob()], 'Diagnostic sweep.wav', { type: 'audio/wav' });
     }
-    const data = await request('init', { audio: file, label: file.name || 'Source.wav' });
+    const data = await request('init', { audio: file, label: file.name || 'Source.wav' }, job);
+    requireActive(job);
     if (!replaceAllowed()) return 'Kept the current project.';
     installProject(data, file);
     if (builtin) fixture = { file, sha256: project.source.sha256 };
-  }, 'Opening WAV…');
+  }, 'Opening WAV…', Boolean(file));
 }
 
 function applyCommand(command, options = {}) {
-  operation(() => executeCommand(command, options), options.message);
+  operation(job => executeCommand(command, options, job), options.message, options.requiresAudio !== false);
 }
 
-async function executeCommand(command, options) {
+async function executeCommand(command, options, job) {
   const data = await request('apply', {
     project: projectText,
     command: typeof command === 'string' ? command : JSON.stringify(command),
     ...(options.requiresAudio === false ? {} : { audio: clip })
-  });
+  }, job);
+  requireActive(job);
   const previousHead = project.head;
   const next = data.preview ? readPreview(data.preview) : edited;
   if (next !== edited && edited !== original) URL.revokeObjectURL(edited.url);
@@ -494,10 +572,58 @@ canvas.onpointerup = event => {
   });
 };
 
+function rms(preview) {
+  // Every studio preview, including A, is exported as a minimal PCM16 WAV.
+  preview.rms ??= preview.audio.arrayBuffer().then(buffer => {
+    const samples = new DataView(buffer, 44);
+    let squares = 0;
+    for (let offset = 0; offset < samples.byteLength; offset += 2) {
+      const sample = samples.getInt16(offset, true);
+      squares += sample * sample;
+    }
+    return Math.sqrt(squares / (samples.byteLength / 2));
+  });
+  return preview.rms;
+}
+
+async function setMonitorGain() {
+  const gain = $('monitorGain');
+  gain.hidden = !matchLevel;
+  if (!matchLevel) {
+    player.volume = 1;
+    return;
+  }
+  const a = original;
+  const b = edited;
+  const inSource = comparing;
+  gain.value = 'Measuring…';
+  let level = 1;
+  let value = 'Silent view · 0 dB';
+  try {
+    const [sourceRms, editRms] = await Promise.all([rms(a), rms(b)]);
+    if (sourceRms > 0 && editRms > 0) {
+      level = Math.min(sourceRms, editRms) / (inSource ? sourceRms : editRms);
+      value = (20 * Math.log10(level)).toFixed(1) + ' dB audition';
+    }
+  } catch {
+    value = 'Level match unavailable';
+  }
+  if (!matchLevel || a !== original || b !== edited || inSource !== comparing) return;
+  player.volume = level;
+  gain.value = value;
+}
+
+$('matchLevel').onclick = () => {
+  matchLevel = !matchLevel;
+  $('matchLevel').setAttribute('aria-pressed', matchLevel);
+  setMonitorGain();
+};
+
 function view(source, position = player.currentTime) {
   const resume = !player.paused;
   comparing = source;
   const data = source ? original : edited;
+  setMonitorGain();
   $('source').setAttribute('aria-pressed', source);
   $('edited').setAttribute('aria-pressed', !source);
   if (player.src !== data.url) {
@@ -564,7 +690,7 @@ $('recipeFile').onchange = event => {
   const file = event.target.files[0];
   event.target.value = '';
   if (!file) return;
-  operation(async () => {
+  operation(async job => {
     if (file.size > 65536) throw Error('Recipe is too large.');
     const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await file.arrayBuffer());
     const recipe = JSON.parse(text);
@@ -572,8 +698,8 @@ $('recipeFile').onchange = event => {
       throw Error('Choose a version 1 Morpheus recipe.');
     return executeCommand('{"op":"edit","recipe":' + text + '}', {
       family: 'close', index: recipe.brushes.length - 1
-    });
-  }, 'Loading recipe…');
+    }, job);
+  }, 'Loading recipe…', true);
 };
 
 $('saveProject').onclick = () => {
@@ -583,9 +709,10 @@ $('saveProject').onclick = () => {
   status('Project download requested. Keep the original WAV to reopen it.');
 };
 
-async function inspectProject(text, previous = false) {
+async function inspectProject(text, previous, job) {
   if (new Blob([text]).size > MAX_PROJECT) throw Error('Project exceeds the 8 MiB limit.');
-  const response = await request('inspect', { project: text });
+  const response = await request('inspect', { project: text }, job);
+  requireActive(job);
   const document = JSON.parse(response.project);
   const digest = document.source.sha256;
   const known = project?.source.sha256 === digest ? clip : (fixture?.sha256 === digest ? fixture.file : null);
@@ -593,7 +720,8 @@ async function inspectProject(text, previous = false) {
     pending = { text: response.project, project: document, previous };
     return 'Project validated. Choose its original WAV to finish opening.';
   }
-  const data = await request('open', { project: response.project, audio: known });
+  const data = await request('open', { project: response.project, audio: known }, job);
+  requireActive(job);
   if (!replaceAllowed()) return 'Kept the current project.';
   installProject(data, known);
   if (previous) keepPrevious = true;
@@ -605,11 +733,11 @@ $('projectFile').onchange = event => {
   const file = event.target.files[0];
   event.target.value = '';
   if (!file) return;
-  operation(async () => {
+  operation(async job => {
     if (file.size > MAX_PROJECT) throw Error('Project exceeds the 8 MiB limit.');
     const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await file.arrayBuffer());
-    return inspectProject(text);
-  }, 'Checking project…');
+    return inspectProject(text, false, job);
+  }, 'Checking project…', true);
 };
 $('relink').onclick = $('linkPending').onclick = () => $('relinkFile').click();
 $('cancelPending').onclick = () => {
@@ -621,18 +749,19 @@ $('relinkFile').onchange = event => {
   const file = event.target.files[0];
   event.target.value = '';
   if (!file) return;
-  operation(async () => {
+  operation(async job => {
     const text = pending?.text ?? projectText;
     const label = (pending?.project ?? project).source.display_name;
     const fields = { project: text, audio: file };
     if (file.name !== label) fields.label = file.name;
-    const result = await request('open', fields);
+    const result = await request('open', fields, job);
+    requireActive(job);
     if (pending && !replaceAllowed()) return 'Kept the current project.';
     const recoveryPrevious = pending?.previous;
     installProject(result, file, Boolean(fields.label) || (!pending && dirty));
     if (recoveryPrevious) keepPrevious = true;
     return 'Source verified. The project history is ready.';
-  }, 'Verifying source WAV…');
+  }, 'Verifying source WAV…', true);
 };
 
 function recoveryStatus(message) {
@@ -667,8 +796,10 @@ $('saveRecovery').onclick = () => operation(async () => {
   recoveryStatus('Saved in this browser. Keep the original WAV.');
   return 'Recovery point saved.';
 }, 'Saving recovery point…');
-$('recoverCurrent').onclick = () => operation(() => inspectProject(recovery.current), 'Checking latest recovery point…');
-$('recoverPrevious').onclick = () => operation(() => inspectProject(recovery.previous, true), 'Checking previous recovery point…');
+$('recoverCurrent').onclick = () => operation(job => inspectProject(recovery.current, false, job),
+  'Checking latest recovery point…', true);
+$('recoverPrevious').onclick = () => operation(job => inspectProject(recovery.previous, true, job),
+  'Checking previous recovery point…', true);
 $('clearRecovery').onclick = () => {
   if (!confirm('Clear the recovery points stored in this browser?')) return;
   operation(async () => {
@@ -705,6 +836,11 @@ document.ondrop = event => {
   if (event.dataTransfer.files.length) openClip(event.dataTransfer.files[0]);
 };
 document.onkeydown = event => {
+  if (event.key === 'Escape' && activeOperation?.abort) {
+    event.preventDefault();
+    $('cancelPreview').click();
+    return;
+  }
   if (event.target.matches('input,select') || event.repeat || event.altKey) return;
   const key = event.key.toLowerCase();
   const command = event.ctrlKey || event.metaKey;

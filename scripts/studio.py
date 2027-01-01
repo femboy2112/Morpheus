@@ -5,12 +5,16 @@ import base64
 from email.parser import BytesHeaderParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import re
+from struct import pack
 import subprocess
 from tempfile import TemporaryDirectory
 from threading import BoundedSemaphore
 from time import perf_counter
+
+from preview_cache import MAX_PREVIEW_CACHE_BYTES, PreviewCache
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "web"
@@ -32,6 +36,7 @@ PROJECT_INPUTS = {
 }
 MAX_MULTIPART_OVERHEAD = 40 * 1024
 PGM_HEADER = b"P5\n960 384\n255\n"
+PREVIEW_MIME = "application/vnd.morpheus.preview-v1"
 RENDER_SLOT = BoundedSemaphore(1)
 
 
@@ -90,9 +95,42 @@ def preview_data(report, output, pgm):
     data = pgm.read_bytes()
     if not data.startswith(PGM_HEADER) or len(data) != len(PGM_HEADER) + 960 * 384:
         raise ValueError("Unexpected spectrum returned by engine")
-    report["pixels"] = base64.b64encode(data[len(PGM_HEADER):]).decode("ascii")
-    report["audio"] = base64.b64encode(output.read_bytes()).decode("ascii")
+    report["pixels"] = data[len(PGM_HEADER):]
+    report["audio"] = output.read_bytes()
     return report
+
+
+def json_preview(preview):
+    return {**preview,
+            "audio": base64.b64encode(preview["audio"]).decode("ascii"),
+            "pixels": base64.b64encode(preview["pixels"]).decode("ascii")}
+
+
+def json_bytes(value):
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def project_response(result, binary):
+    if not result.get("preview"):
+        return "application/json", json_bytes(result)
+    metadata = result.copy()
+    payloads = []
+    for key in ("preview", "original"):
+        if not result.get(key):
+            continue
+        preview = result[key]
+        if binary:
+            report = preview.copy()
+            audio, pixels = report.pop("audio"), report.pop("pixels")
+            report.update(audio_bytes=len(audio), pixel_bytes=len(pixels))
+            metadata[key] = report
+            payloads.extend((audio, pixels))
+        else:
+            metadata[key] = json_preview(preview)
+    if binary:
+        header = json_bytes(metadata)
+        return PREVIEW_MIME, (pack("<I", len(header)), header, *payloads)
+    return "application/json", json_bytes(metadata)
 
 
 def preview(binary, audio, recipe, seed=None):
@@ -115,7 +153,7 @@ def project_preview(binary, path, document, source):
     return preview_data(report, output, pgm)
 
 
-def project_operation(binary, route, fields):
+def project_operation(binary, route, fields, cache):
     with TemporaryDirectory(prefix="morpheus-project-") as folder:
         path = Path(folder)
         source, incoming = path / "source.wav", path / "incoming.json"
@@ -129,10 +167,12 @@ def project_operation(binary, route, fields):
         if route == "/project/init":
             cli(binary, "project", "init", source, document, fields["label"].decode("utf-8"))
             text = document.read_text(encoding="utf-8")
-            return {"project": text, "preview": project_preview(binary, path, document, source)}
+            result, state = cache.preview(binary, text, audio,
+                                          lambda: project_preview(binary, path, document, source))
+            return {"project": text, "preview": result}, state
         if route == "/project/inspect":
             cli(binary, "project", "inspect", incoming)
-            return {"project": incoming.read_bytes().decode("utf-8")}
+            return {"project": incoming.read_bytes().decode("utf-8")}, None
         if route == "/project/open":
             if "label" in fields:
                 cli(binary, "project", "relink", incoming, source,
@@ -146,7 +186,7 @@ def project_operation(binary, route, fields):
             state = json.loads(text)
             recipe = state["revisions"][state["head"] - 1]["recipe"]
             original = preview(binary, audio, b'{"version":1,"brushes":[]}') if recipe["brushes"] else None
-            return {"project": text, "preview": edited, "original": original}
+            return {"project": text, "preview": edited, "original": original}, None
 
         command.write_bytes(fields["command"])
         args = (source,) if audio is not None else ()
@@ -160,29 +200,35 @@ def project_operation(binary, route, fields):
             new_recipe = new["revisions"][new["head"] - 1]["recipe"]
             old_recipe = old["revisions"][old["head"] - 1]["recipe"]
             if new_recipe != old_recipe:
-                return {"project": text, "preview": project_preview(binary, path, document, source)}
-        return {"project": text}
+                result, state = cache.preview(binary, text, audio,
+                                              lambda: project_preview(binary, path, document, source))
+                return {"project": text, "preview": result}, state
+        return {"project": text}, None
 
 
 class Studio(BaseHTTPRequestHandler):
     timeout = 15
 
-    def reply(self, status, mime, data, timing=None):
+    def reply(self, status, mime, data, timing=None, cache_state=None):
         self.send_response(status)
         self.send_header("Content-Type", mime)
-        self.send_header("Content-Length", str(len(data)))
+        chunks = (data,) if isinstance(data, bytes) else data
+        self.send_header("Content-Length", str(sum(map(len, chunks))))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         if timing:
             self.send_header("Server-Timing", timing)
+        if cache_state:
+            self.send_header("X-Morpheus-Preview-Cache", cache_state)
         self.send_header("Content-Security-Policy", "default-src 'self'; "
                          "style-src 'self' 'unsafe-inline'; media-src 'self' blob:; "
                          "img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; "
                          "object-src 'none'; form-action 'none'")
         self.end_headers()
         try:
-            self.wfile.write(data)
+            for chunk in chunks:
+                self.wfile.write(chunk)
         except (BrokenPipeError, ConnectionResetError):
             pass  # a newer preview superseded this one
 
@@ -231,19 +277,24 @@ class Studio(BaseHTTPRequestHandler):
                 raise ValueError("Request ended before the declared length")
             fields = parts(self.headers, body, required, optional)
             prepared = perf_counter()
+            cache_state = None
             if is_project:
-                result = project_operation(self.server.binary, self.path, fields)
+                result, cache_state = project_operation(
+                    self.server.binary, self.path, fields, self.server.preview_cache)
             else:
                 result = preview(self.server.binary, fields["audio"],
                                  legacy_recipe(fields["brushes"]), suggest[1] if suggest else None)
             processed = perf_counter()
-            data = json.dumps(result, separators=(",", ":")).encode()
+            if is_project:
+                mime, data = project_response(result, self.headers.get("Accept") == PREVIEW_MIME)
+            else:
+                mime, data = "application/json", json_bytes(result if suggest else json_preview(result))
             encoded = perf_counter()
-            self.reply(200, "application/json", data,
+            self.reply(200, mime, data,
                        f"queue;dur={(acquired-start)*1000:.2f}, "
                        f"body;dur={(prepared-acquired)*1000:.2f}, "
                        f"engine;dur={(processed-prepared)*1000:.2f}, "
-                       f"encoding;dur={(encoded-processed)*1000:.2f}")
+                       f"encoding;dur={(encoded-processed)*1000:.2f}", cache_state)
         except (ValueError, RecursionError) as exc:
             self.error(400, str(exc)[:500])
         except (OSError, subprocess.TimeoutExpired):
@@ -257,6 +308,11 @@ def main():
     parser.add_argument("--binary", type=Path, default=ROOT / "target/release/morpheus")
     parser.add_argument("--port", type=int, default=8765, help="0 chooses a free port")
     options = parser.parse_args()
+    try:
+        cache_size = int(os.environ.get("MORPHEUS_PREVIEW_CACHE_BYTES", MAX_PREVIEW_CACHE_BYTES))
+        cache = PreviewCache(cache_size)
+    except ValueError:
+        parser.error("MORPHEUS_PREVIEW_CACHE_BYTES must be an integer from 0 to 33554432")
     binary = options.binary.resolve()
     if not binary.is_file():
         parser.error("Build with cargo build --release --locked or supply --binary PATH")
@@ -265,7 +321,7 @@ def main():
         cli(binary, "fixture", source)
         fixture = source.read_bytes()
     with ThreadingHTTPServer(("127.0.0.1", options.port), Studio) as server:
-        server.binary, server.fixture = binary, fixture
+        server.binary, server.fixture, server.preview_cache = binary, fixture, cache
         print(f"http://127.0.0.1:{server.server_port}/", flush=True)
         try:
             server.serve_forever()

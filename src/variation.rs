@@ -1,11 +1,47 @@
 //! Reproducible candidates, each adding one cut to the parent's recipe.
 //! The picked rectangle is serialized so replay never needs to pick it again.
 use crate::{
-    dsp::{self, SpectralBrush},
-    wav::Clip,
-    Recipe, HEIGHT, MAX_BRUSHES, WIDTH,
+    digest,
+    dsp::{self, IncrementalRender, SpectralBrush, MAX_TRANSFORM_CACHE_BYTES},
+    encode_render,
+    wav::{self, Clip},
+    Recipe, Render, HEIGHT, MAX_BRUSHES, WIDTH,
 };
 use sha2::{Digest, Sha256};
+
+/// Render sibling recipes against one immutable source. The receipts refer
+/// to literal original bytes and the exact recipe returned with each render.
+pub struct FamilyRenderer {
+    source_sha256: String,
+    rate: u32,
+    frames: usize,
+    preview: IncrementalRender,
+}
+
+impl FamilyRenderer {
+    pub fn new(source_bytes: &[u8]) -> Result<Self, String> {
+        let Clip { rate, planes } = wav::decode(source_bytes)?;
+        Ok(Self {
+            source_sha256: digest(source_bytes),
+            rate,
+            frames: planes[0].len(),
+            preview: IncrementalRender::new(planes, rate, MAX_TRANSFORM_CACHE_BYTES)?,
+        })
+    }
+
+    pub fn render(&mut self, child: &Recipe) -> Result<(Vec<u8>, Render), String> {
+        child.validate_geometry(self.rate, self.frames)?;
+        let recipe = serde_json::to_vec_pretty(child).map_err(|e| e.to_string())?;
+        let preview = self.preview.render(&child.brushes)?;
+        let output = encode_render(
+            preview.samples,
+            self.rate,
+            self.source_sha256.clone(),
+            digest(&recipe),
+        )?;
+        Ok((recipe, output))
+    }
+}
 
 pub fn children(source: &Clip, parent: &Recipe, seed: u64) -> Result<Vec<Recipe>, String> {
     parent.validate(source)?;
