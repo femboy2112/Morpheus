@@ -48,3 +48,34 @@ First compare the literal files. If a replay differs, record engine commit, lock
 ## Local preview protocol
 
 The browser sends multipart form data with one `audio` WAV and one `brushes` JSON array. `POST /process` returns the render report plus base64 `audio` (WAV) and `pixels` (raw grayscale without the PGM header). The server wraps the array as v1, so its recipe digest refers to this temporary serialization. `POST /suggest/{seed}` returns the same array as the CLI. Errors use a non-success HTTP status and an error string. These paths are internal to the same-origin editor. Use the CLI for automation.
+
+## Source-bound project v1
+
+A project references one original PCM16 WAV by the SHA-256 of its exact bytes and its decoded geometry. A display name is a label. To relink, explicitly supply a local WAV with identical bytes. Source files, rendered WAVs, spectra and caches are kept outside the project JSON. Projects are bounded at 8 MiB and 1,024 immutable revisions. [Project schema and reducer](PROJECT.md)
+
+`morpheus project` provides these commands. Source and output paths come from the caller.
+
+| Operation | Result |
+| --- | --- |
+| `init SOURCE PROJECT LABEL [RECIPE]` | Create a source-bound project. An optional portable v1 recipe becomes the root revision. |
+| `inspect PROJECT` | Validate the structure and write the project JSON to stdout. |
+| `verify PROJECT [SOURCE]` | Report head, generation, project file digest, source digest and whether a WAV was checked. |
+| `apply PROJECT COMMAND_JSON NEW_PROJECT [SOURCE]` | Apply one Rust reducer command. Supply the source for generation or relink. |
+| `checkout PROJECT REVISION NEW_PROJECT` | Move the head to a known revision. |
+| `relink PROJECT SOURCE LABEL NEW_PROJECT` | Verify the source and update its display name. |
+| `recipe PROJECT NEW_RECIPE [REVISION]` | Export the head or an explicit revision in portable recipe v1. |
+| `render PROJECT SOURCE NEW_WAV [REVISION]` | Verify the original and render the head or an explicit revision. Print a render receipt. |
+| `preview PROJECT SOURCE NEW_WAV NEW_PGM` | Render the head and analyze the exported PCM in one process. Print the same receipt. |
+| `save PROJECT DESTINATION [EXPECTED_FILE_SHA256]` | Publish a validated snapshot. Omitting the digest requires a new destination. |
+| `recover DESTINATION NEW_PROJECT` | Validate and copy the last-known-good sibling file to an unused path. |
+| `pack PROJECT SOURCE NEW_DIRECTORY` | Explicitly copy the original WAV as `source.wav` and its verified document as `project.json`. The document is the completion marker. |
+
+A project render receipt adds the revision ID and digest, project version, render operator, and applicable variation operator and seed to the legacy report. The recipe hash covers the renderer's serialization of the selected recipe. The WAV hash covers the exported PCM file. Replay is byte-exact for the tested same-build case. Use the sample and clipping comparison above when comparing across builds, CPU targets or FFT backends.
+
+`save` stages and syncs the new document beside the destination, acquires a per-destination filesystem lock before checking the expected literal file digest, then publishes the prior validated document as `DESTINATION.previous` before replacing the primary. The lock covers comparison and publication and is released when the process exits. Keep the lock sidecar in place for concurrent callers. On Linux, directory entries are synced after publication. An interrupted replacement leaves a valid primary or previous snapshot. If the primary is malformed, an explicit save against its current file digest can repair it without rotating the validated backup. A crash can leave staging files. Never supply audio to this storage operation.
+
+### Studio project requests
+
+Project requests use multipart fields containing project JSON and optional source bytes. `/project/init` initializes a project with the posted WAV and label. `/project/inspect` validates a document in Rust. `/project/open` checks a posted WAV against the project, optionally with a new display label. `/project/apply` forwards one reducer command. The server passes only private, server-generated temporary paths to Rust. When preview data is returned, it uses the same PCM16 and grayscale format as the legacy endpoint.
+
+Manual project downloads contain JSON. The optional IndexedDB store keeps current and previous project snapshots in one browser origin. The WAV is supplied separately after a restart. A change of loopback port changes the browser origin. Keep a downloaded copy for moving projects across origins, browsers or machines.

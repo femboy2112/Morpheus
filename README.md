@@ -21,8 +21,9 @@ Open **http://127.0.0.1:8765/** on that machine. If the port is busy, add `--por
 
 1. Start with playback volume low. The diagnostic sweep includes high frequencies. Press Play, then drag across the crossing lines to hear what disappears. The brush starts at −24 dB.
 2. **A** plays the original and **B** plays the edit. Click a rectangle to select it. The region controls let you type exact times, frequencies and gains. Undo and redo use Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z.
-3. **Six variations** proposes six cuts based on the current sound. Each numbered button replaces the previous sibling. **Parent** returns to the starting edit. **Branch again** builds a new set from your choice. Playback pauses during renders.
-4. **Export WAV** always saves the edited signal. **Save recipe** saves the current regions. Keep your original WAV too. Reload the same WAV before loading its recipe. The browser does not persist sessions or verify source identity yet.
+3. **Six variations** proposes six cuts based on the current sound. Audition siblings, use **Parent** to return to the starting edit, and use **Branch again** to generate from the current choice. The branch history keeps earlier families and all their siblings. Playback pauses during renders.
+4. **Save project** downloads the source-bound revision history. Keep the WAV alongside it. **Open project** shows the saved branch and asks you to relink the exact original bytes when needed. A renamed identical file works. Browser recovery is opt-in and saves project documents on that browser origin.
+5. Use **Export WAV** for the edited signal and **Save recipe** for the current portable regions. A recipe can be loaded on a different compatible recording. A project always verifies its source.
 
 ### Current limits
 
@@ -43,7 +44,18 @@ bin=target/release/morpheus
 cmp renders/family/take-03.wav renders/replay.wav
 ```
 
-`vary` saves six WAVs, their recipes, the parent recipe and a manifest. Use one child's JSON as the next parent with the **same original source**. For recipes alone run `"$bin" suggest renders/source.wav examples/cut.json 2112`. See [formats and reproduction](docs/FORMATS.md).
+`vary` saves six WAVs, their recipes, the parent recipe and a manifest. Use one child's JSON as the next parent with the **same original source**. For recipes alone run `"$bin" suggest renders/source.wav examples/cut.json 2112`. Build a persistent history with the same commands the studio uses internally.
+
+```sh
+"$bin" project init renders/source.wav renders/start.morpheus.json "Sweep" examples/cut.json
+printf '%s\n' '{"op":"generate","seed":"2112"}' > renders/generate.json
+"$bin" project apply renders/start.morpheus.json renders/generate.json renders/family.morpheus.json renders/source.wav
+"$bin" project checkout renders/family.morpheus.json 4 renders/take.morpheus.json
+"$bin" project render renders/take.morpheus.json renders/source.wav renders/take.wav
+"$bin" project pack renders/take.morpheus.json renders/source.wav renders/portable
+```
+
+Use `project save` for atomic replacement with a previous valid copy. Use `project recover` to read back that copy into a new file. See [formats and reproduction](docs/FORMATS.md).
 
 ## Build on it
 
