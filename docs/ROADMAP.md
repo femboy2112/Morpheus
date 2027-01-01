@@ -4,17 +4,17 @@
 
 Record a short sound, isolate a gesture, invent a second voice by drawing partials, play both in a pattern, audition related takes, return to an earlier idea, and reopen the entire piece on another Linux machine. The musician can explain where any sound came from, edit it and render it offline. Demonstrate this in a clean checkout before calling the instrument 1.0.
 
-Only M0 is implemented. Milestones below are ordered by dependency and evidence. They have no scheduled dates. Prefer one working musician-facing operation per change. [Architecture](ARCHITECTURE.md) and [format contracts](FORMATS.md) cover the boundaries.
+M0 and M1 are implemented. Milestones below are ordered by dependency and evidence. They have no scheduled dates. Prefer one working musician-facing operation per change. [Architecture](ARCHITECTURE.md) and [format contracts](FORMATS.md) cover the boundaries.
 
 ## M0 · Spectral editing prototype — implemented
 
 - Rust engine, PCM16 import/export, linear-frequency spectrum, feathered gain regions, keyboard and pointer editing, undo/redo, loop and A/B playback.
-- Seeded proposals, six-way selection, branching and CLI manifest replay. A browser recipe stores only the selected edit. Session restoration and complete branch history are still open.
+- Seeded proposals, six-way selection, branching and CLI manifest replay. A portable recipe stores the selected edit. M1 adds source-bound restoration and complete branch history.
 - Independent projections, browser-to-CLI comparisons and [raw bootstrap timings](bootstrap-timings.json). Run `sh scripts/check.sh` and [optional browser checks](../CONTRIBUTING.md).
 
 **Baseline scope.** Linux x86_64, Rust 1.101.0, release CLI from engine commit `af240fd`, Python 3.12.16. The four-second 24 kHz stereo fixture took 18.47 ms to render and 29.66 ms to analyze at the median of three repeats. At 30 s, 96 kHz stereo, the medians were 463.08 ms and 904.08 ms. Render used 128 full-duration brushes. These measurements include CLI startup and local file I/O. They exclude browser transfer, playback and device latency. The large case repeats diagnostic bytes at a higher declared sample rate. It stresses throughput, not fidelity. Re-measure on the target laptop before setting a product target.
 
-## M1 · Keep every take — next
+## M1 · Keep every take — implemented
 
 **Outcome.** A musician can close the studio, return tomorrow, select a previously rejected sibling and obtain the same PCM from the correct source.
 
