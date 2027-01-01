@@ -100,7 +100,6 @@ def preview_data(report, output, pgm):
     return report
 
 
-
 def json_preview(preview):
     return {**preview,
             "audio": base64.b64encode(preview["audio"]).decode("ascii"),
@@ -132,6 +131,7 @@ def project_response(result, binary):
         header = json_bytes(metadata)
         return PREVIEW_MIME, (pack("<I", len(header)), header, *payloads)
     return "application/json", json_bytes(metadata)
+
 
 def preview(binary, audio, recipe, seed=None):
     with TemporaryDirectory(prefix="morpheus-") as folder:

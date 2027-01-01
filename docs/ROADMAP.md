@@ -4,7 +4,7 @@
 
 Record a short sound, isolate a gesture, invent a second voice by drawing partials, play both in a pattern, audition related takes, return to an earlier idea, and reopen the entire piece on another Linux machine. The musician can explain where any sound came from, edit it and render it offline. Demonstrate this in a clean checkout before calling the instrument 1.0.
 
-M0 and M1 are implemented. Milestones below are ordered by dependency and evidence. They have no scheduled dates. Prefer one working musician-facing operation per change. [Architecture](ARCHITECTURE.md) and [format contracts](FORMATS.md) cover the boundaries.
+M0 and M1 are implemented. The following milestones are ordered by dependency and evidence. They have no scheduled dates. Prefer one working musician-facing operation per change. [Architecture](ARCHITECTURE.md) and [format contracts](FORMATS.md) cover the boundaries.
 
 ## M0 · Spectral editing prototype — implemented
 
@@ -25,9 +25,9 @@ M0 and M1 are implemented. Milestones below are ordered by dependency and eviden
 
 **Exit.** Restore A → six children → third child → six grandchildren → fifth grandchild after restart. Compare the chosen take and a previously unselected sibling to their pre-close exports. Cover same-length wrong source, source moved, cycles, missing parents, duplicate IDs, unknown operator, missing assets, interrupted writes, a dirty session and an exhausted size budget. An older v1 recipe still renders.
 
-## M2 · Fast, playable previews
+## M2 · Fast, playable previews — in progress
 
-**Depends on** stable revision identities in M1. Performance experiments can start sooner.
+**Depends on** stable revision identities in M1. The engine now shares bounded source transforms within a family and recomputes affected sample windows with exact full-render controls. The studio caches completed previews using verified source and revision identity, negotiates binary transfer, discards canceled results and supports RMS-matched A/B monitoring. Both paths have repeatable latency measurements. [Mnemosyne verification](MNEMOSYNE.md)
 
 - Instrument input-to-render, render-to-display, byte transfer, memory and superseded work. Keep raw measurements for the same cases and representative user-approved sounds.
 - Cache decoded PCM and window transforms by source and analysis version. Cache edited tiles by revision. Invalidate the entire overlap halo for affected analysis and synthesis windows. Compare to whole-file renders around both cut edges, including near the end of the clip.
@@ -36,9 +36,9 @@ M0 and M1 are implemented. Milestones below are ordered by dependency and eviden
 
 **Exit.** On a named target, publish raw timing and memory for cold and warm runs, including the largest supported file. Prove sample agreement for incremental and full renders and zero stale publications in induced reordering tests. For a four-second fixture, try for a warm pointer-release to updated preview p95 below 100 ms on that hardware. Record misses and causes. This is a proposed target.
 
-## M3 · Paint sound into silence
+## M3 · Paint sound into silence — DSP slice implemented
 
-**Depends on** M1. Can proceed alongside M2.
+**Depends on** M1. The offline additive renderer supports a standalone signal or a layer over a matching stereo WAV. It keeps explicit frame positions, endpoint frequencies, oscillator phase, pan and ramps in the authored patch. [Additive patch](SYNTHESIS.md)
 
 - Add a procedural source and an additive layer with a declared initial phase per partial, frequency trajectories in Hz, gain, attack/release and stereo pan. Use a defined band limit and phase continuity on seek. Reject impossible or aliased parameter ranges with actionable diagnostics.
 - Add strokes on a blank canvas and on an imported recording. Support harmonic stacks, selectable tuning tables and a logarithmic display. Keep original stroke geometry when changing grids. Make erase, attenuate and synthesize distinct actions.
@@ -46,9 +46,9 @@ M0 and M1 are implemented. Milestones below are ordered by dependency and eviden
 
 **Exit.** Draw a partial over silence and measure its pitch, duration, envelope and stereo location. A gain brush alone still yields silence. Test glides, near-Nyquist sweeps, long phase runs, sample-rate changes, quiet fades, boundary clicks and off-grid retention. Include a listening comparison with synthetic and user-cleared material.
 
-## M4 · Play a gesture in time
+## M4 · Play a gesture in time — clock implemented
 
-**Depends on** M1 and the sample clock. The first sampler can use M0 assets before additive instruments ship.
+**Depends on** M1 and the sample clock. The versioned clock now maps rational beats across tempo changes to integer sample boundaries and retains exact rounding residuals. The first sampler can use M0 assets. [Rational tempo clock](CLOCK.md)
 
 - Define a tracker with keyboard row entry, patterns, per-lane lengths, rational durations, microtiming, probability seeds, velocity, retrigger, sample offsets and tempo automation. Derive absolute frame boundaries and document tie-breaking.
 - Add onset proposals with editable slice boundaries, explicit acceptance and retained timing residuals. Support slice-to-instrument and freeze-to-asset with links back to source revisions.
@@ -71,7 +71,7 @@ M0 and M1 are implemented. Milestones below are ordered by dependency and eviden
 
 **Depends on** M2 and a stable state reducer. A read-only Gibson prototype can start after M1.
 
-- Pin a reviewed Gibson World desktop revision in an optional adapter. Test software rasterization, keyboard focus, touch targets, device scaling and world-coordinate selection against the current studio. Keep the headless core buildable in isolation.
+- Pin a reviewed Gibson World 2.0 desktop revision in an optional adapter. Test software rasterization, keyboard focus, touch targets, device scaling and world-coordinate selection against the current studio. Keep the headless core buildable in isolation.
 - Choose one audio-device backend after measuring the libgibson device path and CPAL directly. Support explicit device/rate/buffer selection, monitoring level, panic mute and clean fallback to offline rendering.
 - Add armed recording, disk-backed chunks, dropped-frame accounting and interrupted capture recovery. Expose underruns, output latency and device changes. Keep disk, allocation and blocking calls off the callback.
 
