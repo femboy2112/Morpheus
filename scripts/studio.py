@@ -10,6 +10,7 @@ import re
 import subprocess
 from tempfile import TemporaryDirectory
 from threading import BoundedSemaphore
+from time import perf_counter
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "web"
@@ -17,41 +18,65 @@ ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/recovery.js": ("recovery.js", "text/javascript; charset=utf-8"),
 }
-MAX_BODY = 13 * 1024 * 1024
+AUDIO_LIMIT = 12 * 1024 * 1024
+PROJECT_LIMIT = 8 * 1024 * 1024
+LEGACY_FIELDS = {"audio": AUDIO_LIMIT, "brushes": 65500}
+PROJECT_INPUTS = {
+    "/project/init": ({"audio": AUDIO_LIMIT, "label": 256}, {}),
+    "/project/inspect": ({"project": PROJECT_LIMIT}, {}),
+    "/project/open": ({"project": PROJECT_LIMIT, "audio": AUDIO_LIMIT}, {"label": 256}),
+    "/project/apply": ({"project": PROJECT_LIMIT, "command": 128 * 1024},
+                       {"audio": AUDIO_LIMIT}),
+}
+MAX_MULTIPART_OVERHEAD = 40 * 1024
 PGM_HEADER = b"P5\n960 384\n255\n"
 RENDER_SLOT = BoundedSemaphore(1)
 
 
-def parts(headers, body):
-    """Only accept the two browser FormData parts. Never use client filenames."""
+def parts(headers, body, required, optional):
+    """Accept only the route's bounded fields. Never use client filenames."""
     boundary = headers.get_boundary() or ""
     if (headers.get_content_type() != "multipart/form-data" or
             not re.fullmatch(r"[A-Za-z0-9._-]{1,100}", boundary)):
         raise ValueError("Expected a multipart form")
     delimiter = b"--" + boundary.encode("ascii")
-    sections = body.split(delimiter, 4)
-    if len(sections) != 4 or sections[0] or sections[-1] not in (b"--", b"--\r\n"):
-        raise ValueError("Expected two form fields")
+    # Match a boundary only at a possible multipart separator. A WAV can
+    # legally contain the boundary's text any number of times.
+    if not body.startswith(delimiter):
+        raise ValueError("Missing first form separator")
+    separator = re.compile(rb"\r\n" + re.escape(delimiter) + rb"(?=\r\n|--(?:\r\n)?\Z)")
+    sections = separator.split(body[len(delimiter):], len(required) + len(optional) + 1)
+    if sections[-1] not in (b"--", b"--\r\n"):
+        raise ValueError("Invalid closing form separator")
     fields = {}
-    for section in sections[1:-1]:
-        if not section.startswith(b"\r\n") or not section.endswith(b"\r\n"):
+    limits = required | optional
+    for section in sections[:-1]:
+        if not section.startswith(b"\r\n"):
             raise ValueError("Missing form separator")
-        h, sep, payload = section[2:-2].partition(b"\r\n\r\n")
+        h, sep, payload = section[2:].partition(b"\r\n\r\n")
         if not sep or len(h) > 8192:
             raise ValueError("Invalid form headers")
         meta = BytesHeaderParser().parsebytes(h)
         key = meta.get_param("name", header="content-disposition")
-        if key not in ("audio", "brushes") or key in fields:
-            raise ValueError("Expected audio and brushes")
+        if (key not in limits or key in fields or meta.get_content_disposition() != "form-data"
+                or len(meta.get_all("Content-Disposition")) != 1):
+            raise ValueError("Unexpected or repeated form field")
+        if len(payload) > limits[key]:
+            raise ValueError(f"{key.capitalize()} exceeds the size limit")
         fields[key] = payload
-    if len(fields["brushes"]) > 65500:
-        raise ValueError("Recipe exceeds the size limit")
+    if not required.keys() <= fields.keys():
+        raise ValueError("Missing required form field")
+    return fields
+
+
+def legacy_recipe(brushes):
     # Keep Rust as the authority for numbers and validation. Reject attempts
     # to splice extra fields into the wrapper by first requiring a JSON array.
-    if not isinstance(json.loads(fields["brushes"].decode("utf-8")), list):
+    if not isinstance(json.loads(brushes.decode("utf-8")), list):
         raise ValueError("Expected a list of regions")
-    return fields["audio"], b'{"version":1,"brushes":' + fields["brushes"] + b'}'
+    return b'{"version":1,"brushes":' + brushes + b'}'
 
 
 def cli(binary, *args):
@@ -59,6 +84,15 @@ def cli(binary, *args):
     if result.returncode:
         raise ValueError(result.stderr.decode("utf-8", "replace").strip()[:500])
     return result.stdout
+
+
+def preview_data(report, output, pgm):
+    data = pgm.read_bytes()
+    if not data.startswith(PGM_HEADER) or len(data) != len(PGM_HEADER) + 960 * 384:
+        raise ValueError("Unexpected spectrum returned by engine")
+    report["pixels"] = base64.b64encode(data[len(PGM_HEADER):]).decode("ascii")
+    report["audio"] = base64.b64encode(output.read_bytes()).decode("ascii")
+    return report
 
 
 def preview(binary, audio, recipe, seed=None):
@@ -72,24 +106,76 @@ def preview(binary, audio, recipe, seed=None):
             return json.loads(cli(binary, "suggest", source, edit, seed))
         report = json.loads(cli(binary, "render", source, edit, output))
         cli(binary, "analyze", output, pgm)
-        data = pgm.read_bytes()
-        if not data.startswith(PGM_HEADER) or len(data) != len(PGM_HEADER) + 960 * 384:
-            raise ValueError("Unexpected spectrum returned by engine")
-        report["pixels"] = base64.b64encode(data[len(PGM_HEADER):]).decode("ascii")
-        report["audio"] = base64.b64encode(output.read_bytes()).decode("ascii")
-        return report
+        return preview_data(report, output, pgm)
+
+
+def project_preview(binary, path, document, source):
+    output, pgm = path / "result.wav", path / "result.pgm"
+    report = json.loads(cli(binary, "project", "preview", document, source, output, pgm))
+    return preview_data(report, output, pgm)
+
+
+def project_operation(binary, route, fields):
+    with TemporaryDirectory(prefix="morpheus-project-") as folder:
+        path = Path(folder)
+        source, incoming = path / "source.wav", path / "incoming.json"
+        document, command = path / "project.json", path / "command.json"
+        audio = fields.get("audio")
+        if audio is not None:
+            source.write_bytes(audio)
+        if "project" in fields:
+            incoming.write_bytes(fields["project"])
+
+        if route == "/project/init":
+            cli(binary, "project", "init", source, document, fields["label"].decode("utf-8"))
+            text = document.read_text(encoding="utf-8")
+            return {"project": text, "preview": project_preview(binary, path, document, source)}
+        if route == "/project/inspect":
+            cli(binary, "project", "inspect", incoming)
+            return {"project": incoming.read_bytes().decode("utf-8")}
+        if route == "/project/open":
+            if "label" in fields:
+                cli(binary, "project", "relink", incoming, source,
+                    fields["label"].decode("utf-8"), document)
+            else:
+                document = incoming
+            text = document.read_bytes().decode("utf-8")
+            edited = project_preview(binary, path, document, source)
+            # An import revision can contain a nonempty recipe. Always compare
+            # with the WAV itself, even in projects created by the CLI.
+            state = json.loads(text)
+            recipe = state["revisions"][state["head"] - 1]["recipe"]
+            original = preview(binary, audio, b'{"version":1,"brushes":[]}') if recipe["brushes"] else None
+            return {"project": text, "preview": edited, "original": original}
+
+        command.write_bytes(fields["command"])
+        args = (source,) if audio is not None else ()
+        cli(binary, "project", "apply", incoming, command, document, *args)
+        old = json.loads(fields["project"])
+        text = document.read_text(encoding="utf-8")
+        new = json.loads(text)
+        if old["head"] != new["head"]:
+            if audio is None:
+                raise ValueError("A source WAV is required to preview this revision")
+            new_recipe = new["revisions"][new["head"] - 1]["recipe"]
+            old_recipe = old["revisions"][old["head"] - 1]["recipe"]
+            if new_recipe != old_recipe:
+                return {"project": text, "preview": project_preview(binary, path, document, source)}
+        return {"project": text}
 
 
 class Studio(BaseHTTPRequestHandler):
     timeout = 15
 
-    def reply(self, status, mime, data):
+    def reply(self, status, mime, data, timing=None):
         self.send_response(status)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        if timing:
+            self.send_header("Server-Timing", timing)
         self.send_header("Content-Security-Policy", "default-src 'self'; "
                          "style-src 'self' 'unsafe-inline'; media-src 'self' blob:; "
                          "img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; "
@@ -126,18 +212,38 @@ class Studio(BaseHTTPRequestHandler):
         if not self.local(post=True):
             return
         suggest = re.fullmatch(r"/suggest/([0-9]{1,20})", self.path)
-        if self.path != "/process" and not suggest:
+        is_project = self.path in PROJECT_INPUTS
+        if self.path != "/process" and not suggest and not is_project:
             return self.error(404, "Unknown operation")
+        required, optional = PROJECT_INPUTS.get(self.path, (LEGACY_FIELDS, {}))
+        max_body = sum(required.values()) + sum(optional.values()) + MAX_MULTIPART_OVERHEAD
         length = self.headers.get("Content-Length", "")
         if ("Transfer-Encoding" in self.headers or self.headers.get_all("Content-Length") != [length]
-                or not re.fullmatch("[0-9]{1,8}", length) or not 0 < int(length) <= MAX_BODY):
-            return self.error(413, "Expected a WAV up to 12 MiB plus a recipe")
+                or not re.fullmatch("[0-9]{1,8}", length) or not 0 < int(length) <= max_body):
+            return self.error(413, "Request exceeds the size limit")
+        start = perf_counter()
         if not RENDER_SLOT.acquire(timeout=10):
             return self.error(503, "Renderer busy. Try again shortly.")
         try:
-            audio, recipe = parts(self.headers, self.rfile.read(int(length)))
-            result = preview(self.server.binary, audio, recipe, suggest[1] if suggest else None)
-            self.reply(200, "application/json", json.dumps(result).encode())
+            acquired = perf_counter()
+            body = self.rfile.read(int(length))
+            if len(body) != int(length):
+                raise ValueError("Request ended before the declared length")
+            fields = parts(self.headers, body, required, optional)
+            prepared = perf_counter()
+            if is_project:
+                result = project_operation(self.server.binary, self.path, fields)
+            else:
+                result = preview(self.server.binary, fields["audio"],
+                                 legacy_recipe(fields["brushes"]), suggest[1] if suggest else None)
+            processed = perf_counter()
+            data = json.dumps(result, separators=(",", ":")).encode()
+            encoded = perf_counter()
+            self.reply(200, "application/json", data,
+                       f"queue;dur={(acquired-start)*1000:.2f}, "
+                       f"body;dur={(prepared-acquired)*1000:.2f}, "
+                       f"engine;dur={(processed-prepared)*1000:.2f}, "
+                       f"encoding;dur={(encoded-processed)*1000:.2f}")
         except (ValueError, RecursionError) as exc:
             self.error(400, str(exc)[:500])
         except (OSError, subprocess.TimeoutExpired):

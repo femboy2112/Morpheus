@@ -4,9 +4,12 @@ const $ = id => document.getElementById(id);
 const canvas = $('spectrum');
 const player = $('player');
 const MAX_REGIONS = 128;
-let family = null, nextSeed = 2112;
-let clip, original, edited, busy = false, comparing = false;
-let brushes = [], undo = [], redo = [], selected = -1, drag = null;
+const MAX_PROJECT = 8 * 1024 * 1024;
+let clip, original, edited, busy = false, comparing = false, dirty = false;
+let project, projectText, pending, fixture;
+let familyIndex = -1, historyIndex;
+let brushes = [], selected = -1, drag = null;
+let recovery, recoveryAvailable = false, keepPrevious = false;
 
 function status(message, error = false) {
   $('status').textContent = message;
@@ -15,25 +18,51 @@ function status(message, error = false) {
 
 function controls() {
   for (const id of ['play', 'stop', 'seek', 'source', 'edited', 'export', 'load',
-    'save', 'region', 'apply', 'start', 'end', 'low', 'high', 'db']) {
+    'save', 'region', 'apply', 'start', 'end', 'low', 'high', 'db', 'relink', 'saveProject']) {
     $(id).disabled = busy || !clip;
   }
-  $('open').disabled = busy;
-  $('vary').disabled = busy || !clip || (!family && brushes.length >= MAX_REGIONS);
+  for (const id of ['open', 'openProject', 'linkPending', 'cancelPending', 'refreshRecovery']) {
+    $(id).disabled = busy;
+  }
+  $('relink').disabled ||= Boolean(pending);
+  $('vary').disabled = busy || !clip || (availableFamily() < 0 && brushes.length >= MAX_REGIONS);
   for (const button of $('choices').querySelectorAll('button')) {
     button.disabled = busy || (button.id === 'branch' && brushes.length >= MAX_REGIONS);
   }
-  $('undo').disabled = busy || !undo.length;
-  $('redo').disabled = busy || !redo.length;
+  $('undo').disabled = busy || !project?.undo.length;
+  $('redo').disabled = busy || !project?.redo.length;
   $('clear').disabled = busy || !brushes.length;
   $('remove').disabled = busy || selected < 0;
+  $('families').disabled = busy || !project?.groups.length;
+  $('revisions').disabled = busy || !project;
+  $('checkout').disabled = busy || !project || historyIndex === project.head;
+  for (const id of ['fork', 'rename', 'decision', 'revisionLabel']) {
+    $(id).disabled = busy || !project;
+  }
+  $('saveRecovery').disabled = busy || !project || !recoveryAvailable;
+  $('recoverCurrent').disabled = busy || !recovery?.current;
+  $('recoverPrevious').disabled = busy || !recovery?.previous;
+  $('clearRecovery').disabled = busy || !recovery;
   document.body.classList.toggle('busy', busy);
   canvas.style.cursor = busy ? 'progress' : 'crosshair';
 }
 
-// Keep the last successful render usable if a file or a proposed edit fails.
-// A single in-flight operation owns the transition, including reading files.
-async function operation(work) {
+function linkState() {
+  const el = $('linkState');
+  el.classList.toggle('unlinked', Boolean(pending));
+  el.textContent = pending ? 'Open project awaits its source WAV' :
+    (clip ? 'Source verified · ' + (dirty ? 'Unsaved changes' : 'Project ready') : 'Choose a WAV to begin');
+  $('pending').hidden = !pending;
+  if (pending) {
+    const source = pending.project.source;
+    $('pendingSource').textContent = 'Select the original bytes for “' + source.display_name +
+      '” (' + source.sha256.slice(0, 12) + '…). The filename can differ.';
+  }
+}
+
+// Publish the new project and preview together, after the request completes.
+// In-flight work never commits after a later selection.
+async function operation(work, message = 'Rendering…') {
   if (busy) return;
   busy = true;
   drag = null;
@@ -41,37 +70,43 @@ async function operation(work) {
   player.pause();
   $('cursor').hidden = true;
   controls();
-  status('Rendering…');
+  status(message);
   try {
-    await work();
-    status(family ? 'Each choice adds one cut to the parent. Branch again from the current edit.' :
-      'Click the time ruler to seek. Space plays or pauses. A and B switch views.');
+    const result = await work();
+    status(result || (familyIndex >= 0 ? 'Each choice adds one cut to the parent. Branch again from the current edit.' :
+      'Click the time ruler to seek. Space plays or pauses. A and B switch views.'));
   } catch (err) {
     status(err.message, true);
   } finally {
     busy = false;
+    linkState();
     controls();
   }
 }
 
 function bytes(base64) {
-  return Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(base64);
+  const binary = atob(base64);
+  const result = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) result[i] = binary.charCodeAt(i);
+  return result;
 }
 
-async function request(file, regions, path) {
-  if (file.size > 12 * 1024 * 1024) throw Error('Choose a WAV up to 12 MiB.');
-  if (regions.length > MAX_REGIONS) throw Error('A recipe can have up to 128 regions.');
+async function request(path, fields) {
+  if (fields.audio?.size > 12 * 1024 * 1024) throw Error('Choose a WAV up to 12 MiB.');
   const body = new FormData();
-  body.append('audio', file, 'source.wav');
-  body.append('brushes', JSON.stringify(regions));
-  const response = await fetch(path, { method: 'POST', body });
+  for (const [key, value] of Object.entries(fields)) {
+    // Blob parts preserve the project's exact serialized JSON through FormData,
+    // including newline style and the spelling of floating-point values.
+    body.append(key, key === 'project' || key === 'command' ? new Blob([value]) : value);
+  }
+  const response = await fetch('/project/' + path, { method: 'POST', body });
   const data = await response.json();
-  if (!response.ok || data.error) throw Error(data.error || 'Could not process this WAV.');
+  if (!response.ok || data.error) throw Error(data.error || 'Could not complete this project operation.');
   return data;
 }
 
-async function processClip(file, regions) {
-  const data = await request(file, regions, '/process');
+function readPreview(data) {
   const pixels = bytes(data.pixels);
   if (pixels.length !== canvas.width * canvas.height) throw Error('Unexpected spectrum size.');
   const audio = new Blob([bytes(data.audio)], { type: 'audio/wav' });
@@ -82,103 +117,204 @@ async function processClip(file, regions) {
   };
 }
 
+function replaceAllowed() {
+  return !dirty || confirm('This project has unsaved changes. Open a different project?');
+}
+
+function revision(id) {
+  return project.revisions[id - 1];
+}
+
+function setProject(text) {
+  project = JSON.parse(text);
+  projectText = text;
+  brushes = revision(project.head).recipe.brushes;
+  historyIndex = project.head;
+  $('name').textContent = project.source.display_name;
+  $('name').title = clip.name;
+}
+
+function installProject(data, file, modified = false) {
+  const next = readPreview(data.preview);
+  let source;
+  try {
+    source = data.original ? readPreview(data.original) : next;
+  } catch (err) {
+    URL.revokeObjectURL(next.url);
+    throw err;
+  }
+  if (original) URL.revokeObjectURL(original.url);
+  if (edited && edited !== original) URL.revokeObjectURL(edited.url);
+  clip = file;
+  original = source;
+  edited = next;
+  dirty = modified;
+  pending = null;
+  setProject(data.project);
+  familyIndex = availableFamily();
+  $('meta').textContent = [next.rate / 1000 + ' kHz', next.channels === 1 ? 'Mono' : 'Stereo',
+    next.duration.toFixed(3) + ' s'].join(' · ');
+  $('seek').max = next.duration;
+  renderHistory();
+  showFamily();
+  selectRegion(brushes.length - 1);
+  view(false, 0);
+}
+
 function openClip(file) {
   operation(async () => {
-    if (!file) {
+    const builtin = !file;
+    if (builtin) {
       const response = await fetch('/fixture.wav');
       if (!response.ok) throw Error('Fixture unavailable. Open a WAV to begin.');
       file = new File([await response.blob()], 'Diagnostic sweep.wav', { type: 'audio/wav' });
     }
-    const next = await processClip(file, []);
-    if (original) URL.revokeObjectURL(original.url);
-    if (edited && edited !== original) URL.revokeObjectURL(edited.url);
-    closeFamily();
-    nextSeed = 2112;
-    clip = file;
-    original = edited = next;
-    brushes = [];
-    undo = [];
-    redo = [];
-    $('name').textContent = file.name;
-    $('meta').textContent = [next.rate / 1000 + ' kHz', next.channels === 1 ? 'Mono' : 'Stereo',
-      next.duration.toFixed(3) + ' s'].join(' · ');
-    $('seek').max = next.duration;
-    selectRegion(-1);
-    view(false, 0);
+    const data = await request('init', { audio: file, label: file.name || 'Source.wav' });
+    if (!replaceAllowed()) return 'Kept the current project.';
+    installProject(data, file);
+    if (builtin) fixture = { file, sha256: project.source.sha256 };
+  }, 'Opening WAV…');
+}
+
+function applyCommand(command, options = {}) {
+  operation(() => executeCommand(command, options), options.message);
+}
+
+async function executeCommand(command, options) {
+  const data = await request('apply', {
+    project: projectText,
+    command: typeof command === 'string' ? command : JSON.stringify(command),
+    ...(options.requiresAudio === false ? {} : { audio: clip })
+  });
+  const previousHead = project.head;
+  const next = data.preview ? readPreview(data.preview) : edited;
+  if (next !== edited && edited !== original) URL.revokeObjectURL(edited.url);
+  edited = next;
+  setProject(data.project);
+  dirty = true;
+  if (options.historyIndex !== undefined) historyIndex = options.historyIndex;
+  if (options.family === 'generated') familyIndex = project.groups.length - 1;
+  else if (options.family === 'follow') familyIndex = availableFamily();
+  else if (options.family === 'close') familyIndex = -1;
+  renderHistory();
+  showFamily();
+  if (options.index !== undefined || previousHead !== project.head) {
+    const index = options.index ?? brushes.length - 1;
+    selectRegion(Math.min(index, brushes.length - 1));
+  }
+  if (data.preview || previousHead !== project.head) view(false);
+  return options.status;
+}
+
+function change(regions, index = regions.length - 1) {
+  applyCommand({ op: 'edit', recipe: { version: 1, brushes: regions } }, { index, family: 'close' });
+}
+
+function availableFamily() {
+  if (!project) return -1;
+  const sibling = project.groups.findIndex(group => group.children.includes(project.head));
+  return sibling >= 0 ? sibling : project.groups.findLastIndex(group => group.parent === project.head);
+}
+
+function showFamily() {
+  const family = project?.groups[familyIndex];
+  $('choices').hidden = !family;
+  $('vary').setAttribute('aria-expanded', Boolean(family));
+  $('vary').textContent = family ? 'Hide variations' :
+    (availableFamily() >= 0 ? 'Show variations' : 'Six variations');
+  if (!family) return;
+  $('seed').textContent = 'Seed ' + family.seed + ' · Parent r' + family.parent;
+  $('parent').setAttribute('aria-pressed', project.head === family.parent);
+  family.children.forEach((id, i) => {
+    const button = $('take' + (i + 1));
+    const annotation = project.annotations.find(item => item.revision === id);
+    button.setAttribute('aria-pressed', project.head === id);
+    button.setAttribute('aria-label', 'Take ' + (i + 1));
+    button.title = String(revision(id).recipe.brushes.at(-1).gain_db) + ' dB' +
+      (annotation ? ' · ' + annotation.decision : '');
+    button.onclick = () => checkout(id);
   });
 }
 
-function change(regions, action = 'edit', index = regions.length - 1) {
-  operation(async () => {
-    if (typeof regions === 'function') regions = await regions();
-    const next = regions.length ? await processClip(clip, regions) : original;
-    if (action === 'take') {
-      // All six siblings share a single undo step. Returning to the parent
-      // removes that step without losing the ability to compare the siblings.
-      if (brushes === family.parent && regions !== family.parent) undo.push(brushes);
-      if (regions === family.parent && brushes !== family.parent) undo.pop();
-      if (undo.length > MAX_REGIONS) undo.shift();
-      redo = [];
-    } else if (action === 'undo') {
-      undo.pop();
-      redo.push(brushes);
-    } else {
-      if (action === 'redo') redo.pop();
-      else redo = [];
-      undo.push(brushes);
-      if (undo.length > MAX_REGIONS) undo.shift();
-    }
-    if (edited !== original) URL.revokeObjectURL(edited.url);
-    edited = next;
-    brushes = regions;
-    if (action === 'take') highlightTake();
-    else closeFamily();
-    selectRegion(Number.isInteger(index) ? index : brushes.length - 1);
-    view(false);
-  });
-}
-
-function closeFamily() {
-  family = null;
-  $('choices').hidden = true;
-  $('vary').setAttribute('aria-expanded', 'false');
-  $('vary').textContent = 'Six variations';
-}
-
-function highlightTake() {
-  $('parent').setAttribute('aria-pressed', brushes === family.parent);
-  family.takes.forEach((regions, index) => {
-    const button = $('take' + (index + 1));
-    button.setAttribute('aria-pressed', brushes === regions);
-    button.title = regions.at(-1).gain_db + ' dB';
-    button.onclick = () => { if (regions !== brushes) change(regions, 'take'); };
-  });
+function checkout(id, family) {
+  if (id !== project.head) applyCommand({ op: 'checkout', revision: id }, { family });
 }
 
 function branch() {
-  operation(async () => {
-    const seed = nextSeed;
-    const result = await request(clip, brushes, '/suggest/' + seed);
-    if (!Array.isArray(result) || result.length !== 6) throw Error('Unable to generate variations.');
-    family = {parent: brushes, takes: result.map(r => r.brushes)};
-    nextSeed = (seed + 1) >>> 0;
-    $('seed').textContent = 'Seed ' + seed;
-    $('choices').hidden = false;
-    $('vary').setAttribute('aria-expanded', 'true');
-    $('vary').textContent = 'Hide variations';
-    highlightTake();
-    view(false);
-  });
+  let seed = 2112n;
+  for (const group of project.groups) {
+    const savedSeed = BigInt(group.seed);
+    if (savedSeed >= seed) seed = savedSeed + 1n;
+  }
+  // An imported project can already contain u64::MAX. Start at a free
+  // low seed in that case rather than coercing through a JS Number.
+  if (seed > 18446744073709551615n) {
+    const used = new Set(project.groups.map(group => group.seed));
+    seed = 2112n;
+    while (used.has(String(seed))) seed++;
+  }
+  applyCommand({ op: 'generate', seed: String(seed) }, { family: 'generated', message: 'Finding six variations…' });
 }
 
-$('parent').onclick = () => { if (family && brushes !== family.parent) change(family.parent, 'take'); };
+$('parent').onclick = () => checkout(project.groups[familyIndex].parent);
 $('done').onclick = () => {
-  closeFamily();
-  controls();
-  status('Current edit kept. Undo returns to the previous edit.');
+  applyCommand({ op: 'choose', revision: project.head }, {
+    family: 'close', requiresAudio: false, status: 'Current edit kept. All sibling takes remain in Branch history.'
+  });
 };
-$('vary').onclick = () => family ? $('done').click() : branch();
+$('vary').onclick = () => {
+  if (familyIndex >= 0) familyIndex = -1;
+  else {
+    familyIndex = availableFamily();
+    if (familyIndex < 0) return branch();
+  }
+  renderHistory();
+  showFamily();
+  controls();
+};
 $('branch').onclick = branch;
+
+function renderHistory() {
+  $('historyCount').textContent = String(project.revisions.length);
+  const families = $('families');
+  families.replaceChildren(new Option('Choose a family', '-1'));
+  project.groups.forEach((group, index) => families.add(
+    new Option('Family ' + (index + 1) + ' · r' + group.parent + ' · seed ' + group.seed, index)
+  ));
+  families.value = familyIndex;
+  const annotations = new Map(project.annotations.map(item => [item.revision, item]));
+  const takes = new Map(project.groups.flatMap(group => group.children.map((id, i) => [id, i + 1])));
+  const revisions = $('revisions');
+  revisions.replaceChildren(...project.revisions.toReversed().map(entry => {
+    const label = annotations.get(entry.id)?.label;
+    const kind = takes.has(entry.id) ? 'Take ' + takes.get(entry.id) : entry.kind;
+    return new Option('r' + entry.id + ' · ' + (label || kind) + (entry.parent ? ' ← r' + entry.parent : ''), entry.id);
+  }));
+  revisions.value = historyIndex;
+  const current = annotations.get(historyIndex);
+  $('revisionLabel').value = current?.label ?? '';
+  $('decision').value = current?.decision ?? 'unreviewed';
+  controls();
+}
+
+$('families').onchange = () => {
+  familyIndex = Number($('families').value);
+  showFamily();
+};
+$('revisions').onchange = () => {
+  historyIndex = Number($('revisions').value);
+  renderHistory();
+};
+$('checkout').onclick = () => checkout(historyIndex, 'follow');
+$('fork').onclick = () => applyCommand({ op: 'fork', revision: historyIndex }, { family: 'close' });
+$('annotation').onsubmit = event => {
+  event.preventDefault();
+  applyCommand({ op: 'rename', revision: historyIndex, label: $('revisionLabel').value },
+    { requiresAudio: false, historyIndex, status: 'Revision label saved in the project.' });
+};
+$('decision').onchange = () => applyCommand({
+  op: 'decision', revision: historyIndex, decision: $('decision').value
+}, { requiresAudio: false, historyIndex, status: 'Artist decision recorded in the project.' });
 
 // Compact coordinates for display without quantizing unrelated fields when
 // the artist changes only the gain of an existing region.
@@ -186,11 +322,19 @@ function field(id, value) {
   const el = $(id);
   el.value = Number(value.toPrecision(8));
   el.dataset.displayed = el.value;
-  el.dataset.exact = String(value);
+  el.dataset.exact = Object.is(value, -0) ? '-0' : String(value);
 }
 function coordinate(id) {
   const el = $(id);
   return el.value === el.dataset.displayed ? Number(el.dataset.exact) : el.valueAsNumber;
+}
+
+function editBrush(brush, index = -1) {
+  const fields = Object.entries(brush).map(([key, value]) =>
+    JSON.stringify(key) + ':' + (Object.is(value, -0) ? '-0.0' : JSON.stringify(value)));
+  const prefix = index < 0 ? '"op":"add_brush"' : '"op":"edit_brush","index":' + index;
+  applyCommand('{' + prefix + ',"brush":{' + fields.join(',') + '}}',
+    { index: index < 0 ? brushes.length : index, family: 'close' });
 }
 
 function selectRegion(index) {
@@ -215,24 +359,21 @@ $('region').onchange = () => selectRegion(Number($('region').value));
 $('inspector').onsubmit = event => {
   event.preventDefault();
   if (!clip || busy) return;
-  const next = brushes.slice();
-  const index = selected < 0 ? next.length : selected;
-  next[index] = {
+  editBrush({
     t0: coordinate('start'), t1: coordinate('end'),
     low_hz: coordinate('low'), high_hz: coordinate('high'),
     gain_db: coordinate('db')
-  };
-  change(next, 'edit', index);
+  }, selected);
 };
 $('gain').oninput = () => {
   const gain = $('gain').valueAsNumber;
   $('gainValue').value = (gain > 0 ? '+' : '') + gain + ' dB';
   if (selected < 0) field('db', gain);
 };
-$('remove').onclick = () => change(brushes.filter((_, i) => i !== selected));
+$('remove').onclick = () => applyCommand({ op: 'delete_brush', index: selected }, { index: selected, family: 'close' });
 $('clear').onclick = () => change([]);
-$('undo').onclick = () => change(undo.at(-1), 'undo');
-$('redo').onclick = () => change(redo.at(-1), 'redo');
+$('undo').onclick = () => applyCommand({ op: 'undo' }, { family: 'follow' });
+$('redo').onclick = () => applyCommand({ op: 'redo' }, { family: 'follow' });
 
 // Both views display the same dBFS range. Do not normalize per clip.
 const stops = ['#080813', '#161332', '#3e247f', '#7733b2', '#c4478e', '#ff8852', '#fff2a8'];
@@ -346,11 +487,11 @@ canvas.onpointerup = event => {
     player.currentTime = x * duration;
     return;
   }
-  change([...brushes, {
+  editBrush({
     t0: Math.min(start.x, x) * duration, t1: Math.max(start.x, x) * duration,
     low_hz: (1 - Math.max(start.y, y)) * hz, high_hz: (1 - Math.min(start.y, y)) * hz,
     gain_db: $('gain').valueAsNumber
-  }]);
+  });
 };
 
 function view(source, position = player.currentTime) {
@@ -407,26 +548,144 @@ function download(url, suffix) {
   link.download = clip.name.replace(/\.wav$/i, '') + suffix;
   link.click();
 }
+
+function downloadJSON(text, suffix) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  download(url, suffix);
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
 $('export').onclick = () => download(edited.url, '-edited.wav');
 $('save').onclick = () => {
-  const recipe = JSON.stringify({ version: 1, brushes }, null, 2);
-  const url = URL.createObjectURL(new Blob([recipe], { type: 'application/json' }));
-  download(url, '.morpheus.json');
-  setTimeout(() => URL.revokeObjectURL(url), 30000);
+  downloadJSON(JSON.stringify({ version: 1, brushes }, null, 2), '.morpheus.json');
 };
 $('load').onclick = () => $('recipeFile').click();
 $('recipeFile').onchange = event => {
   const file = event.target.files[0];
   event.target.value = '';
   if (!file) return;
-  change(async () => {
+  operation(async () => {
     if (file.size > 65536) throw Error('Recipe is too large.');
-    const recipe = JSON.parse(await file.text());
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await file.arrayBuffer());
+    const recipe = JSON.parse(text);
     if (recipe?.version !== 1 || !Array.isArray(recipe.brushes) || Object.keys(recipe).length !== 2)
       throw Error('Choose a version 1 Morpheus recipe.');
-    return recipe.brushes;
+    return executeCommand('{"op":"edit","recipe":' + text + '}', {
+      family: 'close', index: recipe.brushes.length - 1
+    });
+  }, 'Loading recipe…');
+};
+
+$('saveProject').onclick = () => {
+  downloadJSON(projectText, '.morpheus-project.json');
+  dirty = false;
+  linkState();
+  status('Project download requested. Keep the original WAV to reopen it.');
+};
+
+async function inspectProject(text, previous = false) {
+  if (new Blob([text]).size > MAX_PROJECT) throw Error('Project exceeds the 8 MiB limit.');
+  const response = await request('inspect', { project: text });
+  const document = JSON.parse(response.project);
+  const digest = document.source.sha256;
+  const known = project?.source.sha256 === digest ? clip : (fixture?.sha256 === digest ? fixture.file : null);
+  if (!known) {
+    pending = { text: response.project, project: document, previous };
+    return 'Project validated. Choose its original WAV to finish opening.';
+  }
+  const data = await request('open', { project: response.project, audio: known });
+  if (!replaceAllowed()) return 'Kept the current project.';
+  installProject(data, known);
+  if (previous) keepPrevious = true;
+  return 'Opened project and verified its source WAV.';
+}
+
+$('openProject').onclick = () => $('projectFile').click();
+$('projectFile').onchange = event => {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file) return;
+  operation(async () => {
+    if (file.size > MAX_PROJECT) throw Error('Project exceeds the 8 MiB limit.');
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await file.arrayBuffer());
+    return inspectProject(text);
+  }, 'Checking project…');
+};
+$('relink').onclick = $('linkPending').onclick = () => $('relinkFile').click();
+$('cancelPending').onclick = () => {
+  pending = null;
+  linkState();
+  status('Kept the current project.');
+};
+$('relinkFile').onchange = event => {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file) return;
+  operation(async () => {
+    const text = pending?.text ?? projectText;
+    const label = (pending?.project ?? project).source.display_name;
+    const fields = { project: text, audio: file };
+    if (file.name !== label) fields.label = file.name;
+    const result = await request('open', fields);
+    if (pending && !replaceAllowed()) return 'Kept the current project.';
+    const recoveryPrevious = pending?.previous;
+    installProject(result, file, Boolean(fields.label) || (!pending && dirty));
+    if (recoveryPrevious) keepPrevious = true;
+    return 'Source verified. The project history is ready.';
+  }, 'Verifying source WAV…');
+};
+
+function recoveryStatus(message) {
+  $('recoveryStatus').textContent = message;
+}
+
+async function refreshRecovery() {
+  try {
+    const latest = await recoveryStore.read();
+    if (latest?.token !== recovery?.token) keepPrevious = false;
+    recovery = latest;
+    recoveryAvailable = true;
+    recoveryStatus(recovery?.current ? 'Recovery points store project history in this browser. Keep the original WAV.' :
+      'Save a recovery point to keep a copy of this project in this browser.');
+  } catch (err) {
+    recoveryAvailable = false;
+    recoveryStatus('Browser recovery unavailable. Use Save project to download a copy.');
+  }
+  controls();
+}
+
+$('refreshRecovery').onclick = refreshRecovery;
+$('saveRecovery').onclick = () => operation(async () => {
+  try {
+    recovery = await recoveryStore.save(projectText, recovery?.token ?? null, keepPrevious);
+  } catch (err) {
+    recoveryStatus('Recovery point could not be saved. Use Save project to download a copy.');
+    throw err;
+  }
+  keepPrevious = false;
+  dirty = false;
+  recoveryStatus('Saved in this browser. Keep the original WAV.');
+  return 'Recovery point saved.';
+}, 'Saving recovery point…');
+$('recoverCurrent').onclick = () => operation(() => inspectProject(recovery.current), 'Checking latest recovery point…');
+$('recoverPrevious').onclick = () => operation(() => inspectProject(recovery.previous, true), 'Checking previous recovery point…');
+$('clearRecovery').onclick = () => {
+  if (!confirm('Clear the recovery points stored in this browser?')) return;
+  operation(async () => {
+    recovery = await recoveryStore.clear(recovery.token);
+    keepPrevious = false;
+    recoveryStatus('Recovery points cleared. Save a recovery point to create a new copy.');
+    return 'Recovery points cleared.';
   });
 };
+
+window.addEventListener('beforeunload', event => {
+  if (dirty) {
+    event.preventDefault();
+    event.returnValue = true;
+  }
+});
+
 $('open').onclick = () => $('audioFile').click();
 $('audioFile').onchange = event => {
   const file = event.target.files[0];
@@ -462,4 +721,5 @@ document.onkeydown = event => {
   }
 };
 
+refreshRecovery();
 openClip();
