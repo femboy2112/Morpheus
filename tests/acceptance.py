@@ -202,6 +202,62 @@ class Acceptance(unittest.TestCase):
         self.assertEqual(len(hashes), 6, "diagnostic takes should differ")
         self.cli("vary", *base, folder, ok=False)
 
+    def test_additive_source_glide_and_overlay(self):
+        patch = Path(__file__).resolve().parents[1] / "examples/partial-v1.json"
+        overlay_path = self.root / "overlay.wav"
+        rate, frames = 24000, 96000
+
+        def read_pcm(path):
+            with wave.open(str(path), "rb") as stream:
+                self.assertEqual((stream.getframerate(), stream.getnchannels(),
+                                  stream.getnframes(), stream.getsampwidth()),
+                                 (rate, 2, frames, 2))
+                return struct.unpack(f"<{2 * frames}h", stream.readframes(frames))
+
+        def crossing_frequency(samples, start, end):
+            crossings = []
+            for frame in range(start, end - 1):
+                a, b = samples[frame:frame + 2]
+                if a < 0 <= b:
+                    crossings.append(frame - a / (b - a))
+            self.assertGreater(len(crossings), 2)
+            return rate * (len(crossings) - 1) / (crossings[-1] - crossings[0])
+
+        stats = json.loads(self.cli("synth", patch, self.dst))
+        self.assertEqual(stats["operator"], "additive-chirp-v1")
+        self.assertIsNone(stats["source_sha256"])
+        self.assertEqual(stats["clipped_samples"], 0)
+        self.assertEqual(stats["patch_sha256"], hashlib.sha256(patch.read_bytes()).hexdigest())
+        self.assertEqual(stats["output_sha256"], hashlib.sha256(self.dst.read_bytes()).hexdigest())
+        signal = read_pcm(self.dst)
+        left, right = signal[::2], signal[1::2]
+        for channel in (left, right):
+            self.assertFalse(any(channel[:6000] + channel[85500:]))
+            self.assertTrue(any(channel[6000:85500]))
+        for bounds, expected in [((8000, 10000), 467.50), ((27000, 31000), 650.83)]:
+            self.assertAlmostEqual(crossing_frequency(left, *bounds), expected, delta=0.05)
+        ratio = math.sqrt(sum(s * s for s in right[8000:10000])
+                          / sum(s * s for s in left[8000:10000]))
+        self.assertAlmostEqual(ratio, math.tan(0.35 * math.pi / 4), delta=0.0001)
+
+        self.cli("fixture", self.src)
+        source_bytes = self.src.read_bytes()
+        stats = json.loads(self.cli("synth", patch, overlay_path, self.src))
+        self.assertEqual(self.src.read_bytes(), source_bytes)
+        self.assertEqual(stats["source_sha256"], hashlib.sha256(source_bytes).hexdigest())
+        self.assertEqual(stats["clipped_samples"], 0)
+        # One LSB allows for summing rounded PCM here instead of floats.
+        error = max(abs(orig + voice - mixed) for orig, voice, mixed in
+                    zip(read_pcm(self.src), signal, read_pcm(overlay_path)))
+        self.assertLessEqual(error, 1)
+
+        malformed = json.loads(patch.read_bytes())
+        malformed["partials"][0]["end_hz"] = rate / 2
+        self.recipe.write_text(json.dumps(malformed))
+        bad_wav = self.root / "must-not-exist.wav"
+        self.cli("synth", self.recipe, bad_wav, ok=False)
+        self.assertFalse(bad_wav.exists())
+
     def test_refuse_empty_or_full_search(self):
         write_wav(self.src, encode([0] * (2 * RATE)))
         for count in [0, 128]:

@@ -1,7 +1,9 @@
 mod project_cli;
 mod project_store;
 
-use morpheus::{analyze, clock, digest, fixture, render, variation, wav, Recipe, MAX_RECIPE_BYTES};
+use morpheus::{
+    analyze, clock, digest, fixture, render, synthesis, variation, wav, Recipe, MAX_RECIPE_BYTES,
+};
 use serde_json::json;
 use std::{
     env,
@@ -19,6 +21,7 @@ const USAGE: &str = "Morpheus • spectral editor
   morpheus vary SOURCE.wav RECIPE.json SEED NEW_DIRECTORY
   morpheus project --help
   morpheus schedule CLOCK.json
+  morpheus synth PATCH.json NEW_WAV [STEREO_SOURCE.wav]
 Use 16-bit PCM WAV, mono or stereo, 8–96 kHz, at most 30 seconds.
 Output paths must be new. Render statistics are written to stdout.";
 
@@ -92,6 +95,34 @@ fn vary(input: &str, recipe: &str, seed: &str, dest: Option<&str>) -> Result<(),
     Ok(())
 }
 
+fn synthesize(patch: &str, dest: &str, source: Option<&str>) -> Result<(), String> {
+    let patch_bytes = read(patch, synthesis::MAX_PATCH_BYTES)?;
+    let patch = synthesis::Patch::read(&patch_bytes)?;
+    let source = source.map(|path| read(path, wav::MAX_BYTES)).transpose()?;
+    let clip = if let Some(bytes) = &source {
+        patch.render_over(&wav::decode(bytes)?)?
+    } else {
+        patch.render()?
+    };
+    let encoding = wav::encode(&clip)?;
+    write(dest, &encoding.bytes)?;
+    println!(
+        "{}",
+        json!({
+            "operator": synthesis::OPERATOR,
+            "patch_sha256": digest(&patch_bytes),
+            "source_sha256": source.as_deref().map(digest),
+            "output_sha256": digest(&encoding.bytes),
+            "sample_rate": clip.rate,
+            "channels": clip.planes.len(),
+            "frames": clip.planes[0].len(),
+            "peak": encoding.peak,
+            "clipped_samples": encoding.clipped_samples,
+        })
+    );
+    Ok(())
+}
+
 fn run() -> Result<(), String> {
     let args = env::args_os()
         .skip(1)
@@ -132,6 +163,9 @@ fn run() -> Result<(), String> {
                 serde_json::to_string(&report).map_err(|e| e.to_string())?
             );
             Ok(())
+        }
+        [cmd, patch, dest, rest @ ..] if cmd == "synth" && rest.len() <= 1 => {
+            synthesize(patch, dest, rest.first().map(String::as_str))
         }
         _ => Err(USAGE.into()),
     }

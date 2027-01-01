@@ -3,6 +3,7 @@ pub mod clock;
 pub mod dsp;
 mod json;
 pub mod project;
+pub mod synthesis;
 pub mod variation;
 pub mod wav;
 
