@@ -71,14 +71,15 @@ fn vary(input: &str, recipe: &str, seed: &str, dest: Option<&str>) -> Result<(),
         );
         return Ok(());
     };
+    drop(clip);
     let dir = Path::new(dest);
     fs::create_dir(dir).map_err(|e| format!("{dest}: {e}"))?;
     write(dir.join("parent.json"), &original)?;
+    let mut renderer = variation::FamilyRenderer::new(&bytes)?;
     let mut entries = Vec::new();
     for (index, child) in children.iter().enumerate() {
         let name = format!("take-{:02}", index + 1);
-        let child_bytes = serde_json::to_vec_pretty(child).map_err(|e| e.to_string())?;
-        let output = render(&bytes, &child_bytes)?;
+        let (child_bytes, output) = renderer.render(child)?;
         write(dir.join(format!("{name}.json")), &child_bytes)?;
         write(dir.join(format!("{name}.wav")), &output.wav)?;
         entries.push(json!({"name":name,"render":output.report}));

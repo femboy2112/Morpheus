@@ -84,16 +84,22 @@ fn render_recipe(
     source_sha256: String,
     recipe_sha256: String,
 ) -> Result<Render, String> {
-    let rendered = Clip {
-        rate: source.rate,
-        planes: dsp::apply(&source.planes, source.rate, &recipe.brushes)?,
-    };
-    let output = wav::encode(&rendered)?;
+    let samples = dsp::apply(&source.planes, source.rate, &recipe.brushes)?;
+    encode_render(&samples, source.rate, source_sha256, recipe_sha256)
+}
+
+fn encode_render(
+    samples: &[Vec<f32>],
+    sample_rate: u32,
+    source_sha256: String,
+    recipe_sha256: String,
+) -> Result<Render, String> {
+    let output = wav::encode_planes(sample_rate, samples)?;
     let report = Report {
         engine: env!("CARGO_PKG_VERSION"),
-        sample_rate: source.rate,
-        channels: source.planes.len(),
-        frames: source.planes[0].len(),
+        sample_rate,
+        channels: samples.len(),
+        frames: samples[0].len(),
         peak: f64::from(output.peak),
         clipped_samples: output.clipped_samples,
         source_sha256,

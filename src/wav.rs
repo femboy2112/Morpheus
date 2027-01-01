@@ -79,13 +79,17 @@ pub fn decode(b: &[u8]) -> Result<Clip, String> {
 }
 
 pub fn encode(clip: &Clip) -> Result<Encoding, String> {
-    let channels = clip.planes.len();
-    let frames = clip.planes.first().map_or(0, Vec::len);
+    encode_planes(clip.rate, &clip.planes)
+}
+
+pub fn encode_planes(rate: u32, planes: &[Vec<f32>]) -> Result<Encoding, String> {
+    let channels = planes.len();
+    let frames = planes.first().map_or(0, Vec::len);
     if !(1..=2).contains(&channels)
-        || !(8_000..=96_000).contains(&clip.rate)
+        || !(8_000..=96_000).contains(&rate)
         || frames == 0
-        || frames > 30 * clip.rate as usize
-        || clip.planes.iter().any(|p| p.len() != frames)
+        || frames > 30 * rate as usize
+        || planes.iter().any(|p| p.len() != frames)
     {
         return Err("Invalid output shape or sample rate".into());
     }
@@ -98,8 +102,8 @@ pub fn encode(clip: &Clip) -> Result<Encoding, String> {
     bytes.extend(16u32.to_le_bytes());
     bytes.extend(1u16.to_le_bytes());
     bytes.extend((channels as u16).to_le_bytes());
-    bytes.extend(clip.rate.to_le_bytes());
-    bytes.extend((clip.rate * align as u32).to_le_bytes());
+    bytes.extend(rate.to_le_bytes());
+    bytes.extend((rate * align as u32).to_le_bytes());
     bytes.extend(align.to_le_bytes());
     bytes.extend(16u16.to_le_bytes());
     bytes.extend(b"data");
@@ -107,7 +111,7 @@ pub fn encode(clip: &Clip) -> Result<Encoding, String> {
     let mut peak = 0.0f32;
     let mut clipped_samples = 0;
     for i in 0..frames {
-        for plane in &clip.planes {
+        for plane in planes {
             let x = plane[i];
             if !x.is_finite() {
                 return Err("Non-finite output sample".into());
