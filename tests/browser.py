@@ -30,6 +30,48 @@ def save_file(page, control, path):
     saved.value.save_as(path)
 
 
+def delayed_preview(page):
+    # Return a real, completed engine response after cancellation. Deliberately
+    # ignore that request's AbortSignal at the transport layer to verify that
+    # the studio itself refuses to publish its old project or preview.
+    page.evaluate("""() => {
+        const fetchOriginal = window.fetch;
+        window.fetch = async (url, options) => {
+            if (url !== '/project/apply') return fetchOriginal(url, options);
+            window.fetch = fetchOriginal;
+            window.firstPreviewSignal = options.signal;
+            const response = await fetchOriginal(url, { ...options, signal: undefined });
+            const result = await response.json();
+            await new Promise(resolve => { window.finishLatePreview = resolve; });
+            return { ok: response.ok, json: async () => {
+                window.latePreviewRead = true;
+                return result;
+            } };
+        };
+    }""")
+    snapshot = """() => [
+        document.querySelector('#revisions').value,
+        document.querySelector('#player').src,
+        document.querySelector('#spectrum').toDataURL()
+    ]"""
+    previous = page.evaluate(snapshot)
+    page.locator("#clear").click()
+    page.wait_for_function("() => typeof window.finishLatePreview === 'function'")
+    press(page, "cancelPreview")
+    assert page.evaluate("window.firstPreviewSignal.aborted")
+    assert page.evaluate(snapshot) == previous
+
+    page.locator("#db").fill("-31")
+    page.locator("#db").press("Enter")
+    ready(page)
+    updated = page.evaluate(snapshot)
+    assert all(before != after for before, after in zip(previous, updated))
+    page.evaluate("window.finishLatePreview()")
+    page.wait_for_function("() => window.latePreviewRead === true")
+    assert page.evaluate(snapshot) == updated
+    assert not page.locator("#status.warning").count()
+
+
 def run(page, url, tmp):
     errors = []
     page.on("pageerror", lambda err: errors.append(str(err)))
@@ -92,6 +134,7 @@ def run(page, url, tmp):
     subprocess.run([BIN, "fixture", probe], check=True)
     subprocess.run([BIN, "render", probe, edit, replay], check=True)
     assert wav.read_bytes() == replay.read_bytes(), "UI/CLI mismatch"
+    delayed_preview(page)
     click("clear")
     count(0)
     page.locator("#recipeFile").set_input_files(edit)

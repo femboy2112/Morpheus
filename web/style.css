@@ -44,6 +44,7 @@ button {
 button:hover:enabled { background: #393a41; }
 button:active:enabled { transform: translateY(1px); }
 button:disabled { opacity: .46; cursor: default; }
+button[hidden] { display: none; }
 :focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
 .transfer { width: 14px; height: 13px; border: 1.5px solid; border-top: none; clip-path: polygon(0 66%,12% 66%,12% 0,88% 0,88% 66%,100% 66%,100% 100%,0 100%); position: relative; }
 .transfer::before, .transfer::after { content: ""; display: block; position: absolute; left: 50%; transform: translateX(-50%); }
