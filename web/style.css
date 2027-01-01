@@ -113,7 +113,7 @@ input[type=range] { cursor: pointer; }
 #play.playing span { border: 4px solid; border-block: none; width: 11px; height: 14px; margin-left: 0; }
 #stop span { height: 11px; width: 11px; background: currentColor; }
 #clock { min-width: 68px; color: white; font-size: 14px; margin: 0 6px; }
-#loop[aria-pressed=true] { background: #183630; color: var(--mint); border-color: var(--mint); }
+#loop[aria-pressed=true], #matchLevel[aria-pressed=true] { background: #183630; color: var(--mint); border-color: var(--mint); }
 .switch { gap: 0; background: #111216; padding: 3px; border-radius: 7px; }
 .switch button { border: 0; background: transparent; color: var(--silver); min-height: 32px; }
 .switch button[aria-pressed=true] { background: #35353d; color: white; }

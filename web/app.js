@@ -11,6 +11,7 @@ const MAX_PREVIEW_HEADER = 2 * MAX_PROJECT + 64 * 1024;
 let clip, original, edited, busy = false, comparing = false, dirty = false;
 let project, projectText, pending, fixture;
 let activeOperation;
+let matchLevel = false;
 let familyIndex = -1, historyIndex;
 let brushes = [], selected = -1, drag = null;
 let recovery, recoveryAvailable = false, keepPrevious = false;
@@ -21,7 +22,7 @@ function status(message, error = false) {
 }
 
 function controls() {
-  for (const id of ['play', 'stop', 'seek', 'source', 'edited', 'export', 'load',
+  for (const id of ['play', 'stop', 'seek', 'source', 'edited', 'matchLevel', 'export', 'load',
     'save', 'region', 'apply', 'start', 'end', 'low', 'high', 'db', 'relink', 'saveProject']) {
     $(id).disabled = busy || !clip;
   }
@@ -186,7 +187,7 @@ function readPreview(data) {
   const wav = data.audio instanceof Uint8Array ? data.audio : bytes(data.audio);
   const audio = new Blob([wav], { type: 'audio/wav' });
   return {
-    url: URL.createObjectURL(audio), pixels,
+    url: URL.createObjectURL(audio), audio, pixels,
     peak: data.peak, clipped: data.clipped_samples,
     rate: data.sample_rate, duration: data.frames / data.sample_rate, channels: data.channels
   };
@@ -571,10 +572,58 @@ canvas.onpointerup = event => {
   });
 };
 
+function rms(preview) {
+  // Every studio preview, including A, is exported as a minimal PCM16 WAV.
+  preview.rms ??= preview.audio.arrayBuffer().then(buffer => {
+    const samples = new DataView(buffer, 44);
+    let squares = 0;
+    for (let offset = 0; offset < samples.byteLength; offset += 2) {
+      const sample = samples.getInt16(offset, true);
+      squares += sample * sample;
+    }
+    return Math.sqrt(squares / (samples.byteLength / 2));
+  });
+  return preview.rms;
+}
+
+async function setMonitorGain() {
+  const gain = $('monitorGain');
+  gain.hidden = !matchLevel;
+  if (!matchLevel) {
+    player.volume = 1;
+    return;
+  }
+  const a = original;
+  const b = edited;
+  const inSource = comparing;
+  gain.value = 'Measuring…';
+  let level = 1;
+  let value = 'Silent view · 0 dB';
+  try {
+    const [sourceRms, editRms] = await Promise.all([rms(a), rms(b)]);
+    if (sourceRms > 0 && editRms > 0) {
+      level = Math.min(sourceRms, editRms) / (inSource ? sourceRms : editRms);
+      value = (20 * Math.log10(level)).toFixed(1) + ' dB audition';
+    }
+  } catch {
+    value = 'Level match unavailable';
+  }
+  if (!matchLevel || a !== original || b !== edited || inSource !== comparing) return;
+  player.volume = level;
+  gain.value = value;
+}
+
+$('matchLevel').onclick = () => {
+  matchLevel = !matchLevel;
+  $('matchLevel').setAttribute('aria-pressed', matchLevel);
+  setMonitorGain();
+};
+
 function view(source, position = player.currentTime) {
   const resume = !player.paused;
   comparing = source;
   const data = source ? original : edited;
+  setMonitorGain();
   $('source').setAttribute('aria-pressed', source);
   $('edited').setAttribute('aria-pressed', !source);
   if (player.src !== data.url) {

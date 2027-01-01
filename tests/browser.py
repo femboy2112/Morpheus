@@ -3,9 +3,11 @@ import json
 import os
 from pathlib import Path
 import subprocess
+from struct import iter_unpack
 import sys
 from tempfile import TemporaryDirectory
 from urllib.parse import urlparse
+import wave
 
 from playwright.sync_api import sync_playwright
 
@@ -103,6 +105,28 @@ def preview_transport(page):
     page.unroute(route_pattern)
 
 
+def match_audition(page, original, edited, tmp):
+    def signal_level(path):
+        with wave.open(str(path), "rb") as wav:
+            channels, frames = wav.getnchannels(), wav.getnframes()
+            squares = sum(value * value for (value,) in iter_unpack("<h", wav.readframes(frames)))
+        return (squares / (channels * frames)) ** 0.5
+
+    source_rms, edit_rms = signal_level(original), signal_level(edited)
+    assert 0 < edit_rms < source_rms
+    press(page, "matchLevel")
+    press(page, "source")
+    page.wait_for_function("expected => Math.abs(document.querySelector('#player').volume - expected) < 1e-7",
+                           arg=edit_rms / source_rms)
+    result = tmp / "level-matched-export.wav"
+    save_file(page, "export", result)
+    assert result.read_bytes() == edited.read_bytes()
+    press(page, "edited")
+    page.wait_for_function("() => document.querySelector('#player').volume === 1")
+    press(page, "matchLevel")
+    assert not page.locator("#monitorGain").is_visible()
+
+
 def run(page, url, tmp):
     errors = []
     page.on("pageerror", lambda err: errors.append(str(err)))
@@ -167,6 +191,7 @@ def run(page, url, tmp):
     subprocess.run([BIN, "fixture", probe], check=True)
     subprocess.run([BIN, "render", probe, edit, replay], check=True)
     assert wav.read_bytes() == replay.read_bytes(), "UI/CLI mismatch"
+    match_audition(page, probe, wav, tmp)
     delayed_preview(page)
     preview_transport(page)
     count(0)
